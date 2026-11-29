@@ -2508,8 +2508,6 @@ def render_navigation() -> None:
                     if page == "today":
                         _open_today()
                     else:
-                        if page == "analysis" and st.session_state.cm_page != page:
-                            st.session_state.pop("cm_plan_balance_editor_open", None)
                         st.session_state.cm_page = page
                     st.rerun()
 
@@ -3164,6 +3162,8 @@ def main() -> None:
             _day_transition()
         midnight_check()
 
+    # A fresh page render starts collapsed. The daily-plan fragment handles clicks locally.
+    st.session_state.pop("cm_plan_balance_editor_open", None)
     render_header()
     linked = cm_hub_identity()
     if not linked:
