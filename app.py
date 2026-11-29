@@ -4413,7 +4413,7 @@ def cm_toggle_subject_balance_editor():
 def render_subject_balance(manager_url=''):
     with st.container(key='cm_subject_balance'):
         expanded = st.session_state.get('cm_plan_balance_editor_open', False)
-        cm_button('きょう やること', key='cm_plan_balance_editor_toggle',
+        cm_button('教科配分を設定', key='cm_plan_balance_editor_toggle',
                   icon=':material/expand_less:' if expanded else ':material/expand_more:',
                   on_click=cm_toggle_subject_balance_editor)
         if not expanded:
