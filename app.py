@@ -1128,6 +1128,8 @@ def cm_watch_request(action, **data):
         profile=st.session_state.get('cm_profile');ident=data.get('id')
         if not profile or not isinstance(ident,str):raise RuntimeError('スタンプを確認できません。')
         rows=cm_account_request('PATCH','/rest/v1/cm_watch_encouragements',{'read_at':datetime.now(timezone.utc).isoformat()},params={'profile_id':'eq.'+profile,'id':'eq.'+ident,'read_at':'is.null'},prefer='return=representation')
+        if rows and rows[0].get('gift_char'):
+            st.session_state['cm_gold_receipt'] = (profile, rows[0]['gift_char'])
         return {'ok':True}
     token=st.session_state.get('cm_account_token')
     if not token:raise RuntimeError('ログインを確認してください。')
@@ -1251,6 +1253,22 @@ def cm_notice_ack(event):
     cm_watch_request('child_read' if jump.get('legacy') else 'child_stamp_read',id=jump['receipt_id'])
     st.session_state.pop('cm_receipt_jump',None);st.session_state.pop('cm_receipt_cache',None)
     return True
+
+def cm_show_gold_receipt(profile):
+    receipt = st.session_state.pop('cm_gold_receipt', None)
+    if not receipt or receipt[0] != profile:
+        return
+
+    @st.dialog('金メダルをかくとく！')
+    def award():
+        letter = html.escape(receipt[1])
+        st.markdown(f'<div class="cm-stamp gold"><span class="cm-grade">金メダル</span>'
+                    f'<span class="cm-stamp-char">{letter}</span></div>', unsafe_allow_html=True)
+        st.write('おうえんの金メダルを1まいもらったよ。電車ルーレットでつかえるよ！')
+        if st.button('とじる', key='cm_gold_receipt_close'):
+            st.rerun()
+    award()
+
 
 def cm_receipt_jump_ui():
     jump=st.session_state.get('cm_receipt_jump')
@@ -2508,6 +2526,8 @@ def render_navigation() -> None:
                     if page == "today":
                         _open_today()
                     else:
+                        if page == "analysis" and st.session_state.cm_page != page:
+                            st.session_state.pop("cm_plan_balance_editor_open", None)
                         st.session_state.cm_page = page
                     st.rerun()
 
@@ -3162,12 +3182,11 @@ def main() -> None:
             _day_transition()
         midnight_check()
 
-    # A fresh page render starts collapsed. The daily-plan fragment handles clicks locally.
-    st.session_state.pop("cm_plan_balance_editor_open", None)
     render_header()
     linked = cm_hub_identity()
     if not linked:
         return
+    cm_show_gold_receipt(st.session_state.get("cm_profile"))
     render_navigation()
     st.html(CM_SUPPORT_SPEECH, unsafe_allow_javascript=True)
     cm_receipt_notice()
@@ -4263,17 +4282,16 @@ def cm_save_plan_time(age, minutes_per_year, *, can_set_time):
 
 CM_PLAN_TIME_STYLE = """
 <style>
-.stApp .st-key-cm_plan_time_editor{max-width:590px}
+.stApp .st-key-cm_plan_time_editor{max-width:420px}
 .stApp .st-key-cm_plan_time_editor [data-testid="stHorizontalBlock"]{
-    display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) max-content max-content;
+    display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) max-content;
     align-items:end;gap:8px!important
 }
 .stApp .st-key-cm_plan_time_editor [data-testid="stColumn"]{
     width:100%!important;min-width:0!important
 }
 .stApp .st-key-cm_plan_time_save button{padding-inline:10px;white-space:nowrap}
-@media(max-width:620px){
-    .stApp .st-key-cm_plan_time_editor [data-testid="stHorizontalBlock"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:440px){
     .stApp .st-key-cm_plan_time_editor [data-testid="stNumberInput"] button{
         width:24px;min-width:24px;padding:0
     }
@@ -4287,7 +4305,7 @@ def render_home_plan_time(settings):
     saved_age, saved_minutes = settings['age'], settings['minutes_per_year']
     can_set_time = settings['can_set_time']
     with st.container(key='cm_plan_time_editor'):
-        age_col, minutes_col, save_col, balance_col = st.columns([1, 1.1, 0.55, 1], gap='small', vertical_alignment='bottom')
+        age_col, minutes_col, save_col = st.columns([1, 1.1, 0.55], gap='small', vertical_alignment='bottom')
         with age_col:
             age = st.number_input('年齢（歳）', min_value=1, max_value=100, step=1,
                                   value=saved_age, placeholder='入力', key='cm_plan_home_age')
@@ -4300,11 +4318,6 @@ def render_home_plan_time(settings):
         with save_col:
             submitted = cm_button('保存', key='cm_plan_time_save', type='primary',
                                   disabled=age is None or not changed)
-        with balance_col:
-            expanded = st.session_state.get('cm_plan_balance_editor_open', False)
-            cm_button('教科配分を設定', key='cm_plan_balance_editor_toggle',
-                      icon=':material/expand_less:' if expanded else ':material/expand_more:',
-                      on_click=cm_toggle_subject_balance_editor)
         if age is not None and changed:
             st.caption(f'{age}歳 × {minutes}分 ＝ 1日の目安 {age * minutes}分')
         if not can_set_time:
@@ -4418,6 +4431,13 @@ def cm_toggle_subject_balance_editor():
 @st.fragment
 def render_subject_balance(manager_url=''):
     with st.container(key='cm_subject_balance'):
+        expanded = st.session_state.get('cm_plan_balance_editor_open', False)
+        cm_button('きょう やること', key='cm_plan_balance_editor_toggle',
+                  icon=':material/expand_less:' if expanded else ':material/expand_more:',
+                  on_click=cm_toggle_subject_balance_editor)
+        if not expanded:
+            return
+
         st.markdown('**教科配分**')
         summary = st.empty()
         try:
@@ -5713,6 +5733,7 @@ def render_analysis_management():
     review_area = st.container()
     st.divider()
     manager_url = cm_mimamori_url()
+    render_subject_balance(manager_url)
     profile = st.session_state['cm_profile']
     app_col, refresh_col = st.columns([3, 1], gap='small', vertical_alignment='bottom')
     with app_col:
@@ -6431,8 +6452,6 @@ def render_daily_plan(apps, return_event=None):
             learner_settings = st.session_state.get('cm_plan_settings')
             if learner_settings and learner_settings['profile'] == profile:
                 render_home_plan_time(learner_settings)
-                if st.session_state.get('cm_plan_balance_editor_open', False):
-                    render_subject_balance(cm_mimamori_url())
         if automatic_paused and (not cached or cached['key'][:2] != (profile, day.isoformat())):
             st.caption('同期を休止しています。「更新」で再試行できます。')
             return
@@ -6444,8 +6463,6 @@ def render_daily_plan(apps, return_event=None):
                 learner_settings = cm_plan_settings(refresh=refresh)
                 age, minutes_per_year = learner_settings['age'], learner_settings['minutes_per_year']
                 render_home_plan_time(learner_settings)
-                if st.session_state.get('cm_plan_balance_editor_open', False):
-                    render_subject_balance(cm_mimamori_url())
                 if age is not None:
                     settings = cm_plan_balance(refresh=refresh)
                     balance, excluded = settings['values'], settings['excluded']
