@@ -4916,6 +4916,8 @@ def cm_plan_launch_links(items, apps):
     app_map={a['id']:a for a in apps if a.get('ready')}
     links={}; pending={}; payload=[]
     for item in items:
+        if item.get('mode_options') == ['review'] and item.get('done'):
+            continue
         revision=max(int(item.get('today_completed_count',0)),int(item.get('completed_count',0)))
         app=app_map.get(item['source_app'])
         if not app or not _valid_https_url(app['url']):continue
@@ -4924,7 +4926,8 @@ def cm_plan_launch_links(items, apps):
             links[item['plan_item_id']]=cached['link'];continue
         code=secrets.token_urlsafe(32);expiry=now+timedelta(seconds=CM_TICKET_SECONDS)
         cm_diag_record('launch','ticket_issued',trace_id=hashlib.sha256(code.encode()).hexdigest()[:16],menu_id=item['menu_id'],stage=item['source_app'])
-        modes=item.get('mode_options') or ['challenge']; mode='challenge' if 'challenge' in modes else 'learn'
+        modes=item.get('mode_options') or ['challenge']
+        mode='review' if modes == ['review'] else 'challenge' if 'challenge' in modes else 'learn'
         payload.append({'ticket_hash':hashlib.sha256(code.encode()).hexdigest(),'profile_id':profile,
             'source_app':item['source_app'],'expires_at':expiry.isoformat(), 'plan_item_id':item['plan_item_id'],
             'menu_id':item['menu_id'],'content_version':item['content_version'],'launch_mode':mode})
@@ -5752,6 +5755,141 @@ def cm_refresh_saved_daily_plan(row, payload, profile, today):
     return latest['payload']
 
 
+CM_SOROBAN_REVIEW_MS = 30000
+CM_SOROBAN_REVIEW_MENU = re.compile(r'soroban:estimate:[0-3]:[0-3]')
+
+
+def cm_review_stage(previous, study_day):
+    if previous.get('result') is None:
+        return previous['stage'], study_day
+    if previous['result']['correct']:
+        if previous['stage'] == 'similar':
+            return None, None
+        return 'similar', study_day + timedelta(days=7)
+    return 'original', study_day + timedelta(days=3)
+
+
+def cm_review_select(profile, today, states):
+    from collections import Counter, defaultdict
+    from uuid import uuid4
+
+    blocked = {key[5:] for row in states if row['source_app'] == 'soroban'
+               for key, item in (row.get('items') or {}).items()
+               if key.startswith('unit:') and isinstance((item or {}).get('record'), dict)}
+    route = '/rest/v1/chokomana_learning_events'
+    recent = (today - timedelta(days=30)).isoformat()
+    past, responses, ends = cm_parallel_reads(
+        lambda: cm_account_request('GET', '/rest/v1/chokomana_daily_plans', params={
+            'profile_id': 'eq.' + profile, 'study_date': 'lt.' + today.isoformat(),
+            'and': '(study_date.gte.' + (today-timedelta(days=90)).isoformat() + ')',
+            'payload->soroban_review->>id': 'not.is.null',
+            'select': 'study_date,review:payload->soroban_review', 'order': 'study_date.desc', 'limit': '90'}),
+        lambda: cm_account_request('GET', route, params={
+            'profile_id': 'eq.' + profile, 'source_app': 'eq.soroban',
+            'event_type': 'eq.response_submitted', 'question_id': 'like.soroban:estimate:v1:*',
+            'occurred_at': 'gte.' + recent, 'payload->>response_index': 'eq.1',
+            'payload->>response_status': 'eq.answered', 'payload->>assessment_method': 'eq.automatic',
+            'select': 'occurrence_id,question_id,occurred_at,payload',
+            'order': 'occurred_at.desc,event_id.desc', 'limit': '600'}),
+        lambda: cm_account_request('GET', route, params={
+            'profile_id': 'eq.' + profile, 'source_app': 'eq.soroban',
+            'event_type': 'eq.session_ended', 'payload->>status': 'eq.completed',
+            'occurred_at': 'gte.' + recent, 'payload->original_result->>menu_id': 'like.soroban:estimate:*',
+            'select': 'payload', 'order': 'occurred_at.desc,event_id.desc', 'limit': '100'}))
+
+    scores = defaultdict(list)
+    for row in ends:
+        score = row['payload'].get('original_result') or {}
+        if score.get('total_count') == 12 and type(score.get('correct_count')) is int:
+            scores[score['menu_id']].append(score['correct_count'] / 12)
+    weak = {menu for menu, values in scores.items() if len(values) >= 5 and sum(values[:5]) / 5 < .7}
+    tracked = {}
+    for row in past:
+        review = row['review']
+        tracked.setdefault(review['question_id'], (review, date.fromisoformat(row['study_date'])))
+    seen, mistakes, earlier_errors = {}, [], Counter()
+    for row in responses:
+        qid = row['question_id']
+        p = row['payload']
+        support = p.get('support_before_response') or {}
+        if (p.get('substep_id') is not None or support.get('hint_count') != 0
+                or any(support.get(key) is not False for key in ('answer_seen','explanation_seen','worked_example_seen'))
+                or support.get('parent_help') is True):
+            continue
+        if p.get('is_correct') is False:
+            earlier_errors[qid] += 1
+        if qid in seen:
+            continue
+        seen[qid] = p.get('is_correct')
+        when = cm_plan_date(row['occurred_at'])
+        if not when or p.get('is_correct') is not False or p.get('response_value') not in ('left','right'):
+            continue
+        error_day = when.astimezone(TOKYO).date()
+        past_review, past_day = tracked.get(qid, ({}, today))
+        settled = past_review.get('stage')=='similar' and (past_review.get('result') or {}).get('correct')
+        if (qid not in tracked or (settled and error_day > past_day)) and error_day+timedelta(days=3) <= today:
+            mistakes.append(row)
+
+    for qid, (old, study_day) in sorted(tracked.items(), key=lambda item: item[1][1]):
+        stage, due = cm_review_stage(old, study_day)
+        if stage and due <= today and old['menu_id'] not in blocked:
+            return {**old, 'id': str(uuid4()), 'stage': stage, 'due': due.isoformat(),
+                    'result': None, 'reason': '前回の自力正解を類題で確認' if stage=='similar'
+                    else '解き直しが残っている問題'}
+
+    mistakes.sort(key=lambda row: (row['payload'].get('rubric_id') in weak,
+                                   earlier_errors[row['question_id']],row['occurred_at']),reverse=True)
+    # Resolve snapshots in bounded groups to skip old unsupported rows.
+    for start in range(0, len(mistakes), 30):
+        batch = [row for row in mistakes[start:start+30] if row.get('occurrence_id')]
+        if not batch:
+            continue
+        by_occurrence = {row['occurrence_id']: row for row in batch}
+        items = cm_account_request('GET', route, params={
+            'profile_id': 'eq.' + profile, 'source_app': 'eq.soroban', 'event_type': 'eq.item_presented',
+            'occurrence_id': 'in.(' + ','.join(by_occurrence) + ')',
+            'select': 'occurrence_id,content_version,payload', 'limit': '30'})
+        options = []
+        for item in items:
+            p = item['payload']
+            menu = p.get('question_family_id') or ''
+            q = p.get('question_snapshot') or {}
+            if (not CM_SOROBAN_REVIEW_MENU.fullmatch(menu) or menu in blocked
+                    or p.get('answer_exposed_before') is not False or not q.get('estimate')
+                    or not isinstance(q.get('terms'), list) or not isinstance(q.get('bigger'), bool)
+                    or p.get('parent_occurrence_id') or p.get('presentation_kind') == 'retry'):
+                continue
+            row = by_occurrence[item['occurrence_id']]
+            qid = row['question_id']
+            options.append((menu in weak, earlier_errors[qid], row['occurred_at'], item, row))
+        if options:
+            low, errors, _, item, row = max(options, key=lambda option: option[:3])
+            q = item['payload']['question_snapshot']
+            return {
+                'id': str(uuid4()), 'stage': 'original', 'result': None,
+                'due': (cm_plan_date(row['occurred_at']).astimezone(TOKYO).date()+timedelta(days=3)).isoformat(),
+                'menu_id': item['payload']['question_family_id'], 'content_version': item['content_version'],
+                'question_id': row['question_id'], 'occurrence_id': row['occurrence_id'],
+                'first_error_on': cm_plan_date(row['occurred_at']).astimezone(TOKYO).date().isoformat(),
+                'original_choice': row['payload']['response_value'],
+                'snapshot': {key:q.get(key) for key in ('op','terms','rightTerms','target','bigger')},
+                'reason': ('直近5回の平均が70％未満の単元で誤答' if low else
+                           '同じ問題で複数回誤答' if errors > 1 else '最初の回答で誤答した問題')}
+    return None
+
+
+def cm_review_plan_item(review):
+    result = review.get('result')
+    return {
+        'source_app':'soroban', 'plan_item_id':review['id'], 'menu_id':review['menu_id'],
+        'content_version':review['content_version'], 'mode_options':['review'],
+        'label':'もういちど 1もん', 'category_label':'ざっくり名人',
+        'reason':'まえに といた もんだいを ふくしゅう',
+        'selection_instructions':[], 'duration_ms':CM_SOROBAN_REVIEW_MS,
+        'duration_basis':'provisional', 'repetitions':1, 'completed_count':int(bool(result)),
+        'done':bool(result), 'medals':[], 'completed_attempts':[]}
+
+
 def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozenset(), refresh=False):
     from uuid import uuid4
 
@@ -5769,9 +5907,22 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         'planner_version': CM_PLANNER_VERSION, 'balance': balance, 'ready': sorted(ready),
         'age': age, 'graduation': cm_graduation_fingerprint(graduation_states),
         'excluded_sources': sorted(excluded_sources)}
+    review_enabled = 'soroban' in ready - excluded_sources and balance[CM_SOURCE_SUBJECT['soroban']] > 0
+    saved_payload = previous['payload'] if previous else {}
+    review_known = 'soroban_review' in saved_payload
+    review = saved_payload.get('soroban_review')
+    if review_enabled and not review_known:
+        try:
+            review = cm_review_select(profile, today, graduation_states)
+        except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+            cm_diag_record('operation','cm_review_selection',status='error',error=exc)
+        else:
+            review_known = True
     if previous and previous['payload'].get('selection_context') == selection_context:
         if previous['payload']['items'] or not refresh:
             progress = cm_daily_progress(previous['payload'], profile, today)
+            if review_known:
+                progress['soroban_review'] = review
             return cm_refresh_saved_daily_plan(previous, progress, profile, today)
 
     def load_bundle():
@@ -5855,6 +6006,10 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
 
     pending_kuku = any(key[1] in CM_SOROBAN_KUKU_MENUS and item['completed_count'] < item['repetitions']
                        for key, item in items.items())
+    if 'soroban_review' in old:
+        review = old['soroban_review']
+    if review_enabled and review:
+        committed['soroban'] = committed.get('soroban', 0) + CM_SOROBAN_REVIEW_MS
     # Budget the assigned work separately from time logged outside the daily list.
     selection_ms = max(0, target - sum(committed.values()))
     selected = cm_build_daily_plan(candidates, selection_ms, counts, committed, balance,
@@ -5897,6 +6052,10 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         'reached': reached, 'sufficient': reached or planned >= remaining * .95,
         'generated_at': created, 'refreshed_at': now, 'focus_fingerprint': cm_focus_fingerprint(focus),
         'progress_menus': [{k:m[k] for k in progress_fields if k in m} for m in menus]}
+    if 'soroban_review' in old:
+        payload['soroban_review'] = old['soroban_review']
+    elif review_known:
+        payload['soroban_review'] = review
     data={'profile_id':profile,'study_date':today.isoformat(),'payload':payload,'updated_at':now}
     if previous:
         saved=cm_account_request('PATCH','/rest/v1/chokomana_daily_plans',data,
@@ -6112,13 +6271,19 @@ def render_daily_plan(apps, return_event=None):
         p = cached['payload']
         age=p['age']
         visible_items = cm_visible_plan_items(p)
+        review = p.get('soroban_review')
+        review_visible = bool(review and 'soroban' in ready_sources - excluded
+                              and balance[CM_SOURCE_SUBJECT['soroban']] > 0)
+        if review_visible:
+            visible_items = [cm_review_plan_item(review), *visible_items]
+        planned_ms = p['planned_ms'] + (CM_SOROBAN_REVIEW_MS if review_visible and not review['result'] else 0)
         completed = sum(bool(item['done']) for item in visible_items)
         pending_count = len(visible_items) - completed
         summary=f'<p class="cm-plan-summary">{age}歳 · 目安{age*10}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
         if visible_items:
             progress = f'達成 {completed}／{len(visible_items)}件'
             if pending_count:
-                progress += f' · 残り{pending_count}件（約{cm_minutes(p["planned_ms"])}分）'
+                progress += f' · 残り{pending_count}件（約{cm_minutes(planned_ms)}分）'
             summary += f'<p class="cm-plan-subsummary">{progress}</p>'
         st.markdown(summary,unsafe_allow_html=True)
         if visible_items and not pending_count:
@@ -6152,7 +6317,9 @@ def render_daily_plan(apps, return_event=None):
                      '時間は目安です。今日の課題を一つずつ終えると達成になります。')
             st.write('教科の中では、初回の正答やメダルの傾向から、習得した分野は次の単元へ進み、'
                      'つまずいた分野は同じ単元の練習と復習を優先します。学習が同期されると、該当する課題の達成状況を更新します。')
-            st.write('復習間隔は正答が続くと1→3→7→14→30日へ延ばし、つまずくと翌日に戻します。効果を保証する日数ではなく、成績に応じて調整する初期設定です。')
+            st.write('単元の復習間隔は正答が続くと1→3→7→14→30日へ延ばし、つまずくと翌日に戻します。')
+            st.write('「もういちど 1もん」は、ざっくり名人で間違えた問題を約3日後に出します。'
+                     '自力で正解したら約1週間後に類題を出します。1日1問までです。')
             st.write('1日の目安は年齢×10分です。休憩は学習時間に含めません。'
                      '同じ単元は1日3回を目安にします。配分を変更しても、完了済み・進行中の課題は残ります。')
             st.write('「学習しない」にした分類はここに表示されません。学んだ記録は残ります。')
