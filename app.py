@@ -4056,7 +4056,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-14-required-units'
+CM_PLANNER_VERSION = 'adaptive-15-app-split'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -4971,14 +4971,22 @@ def cm_build_daily_plan(candidates, remaining_ms, today_counts, subject_spent_ms
         count = today_counts.get(candidate['key'], 0)
         if balance.get(subject, 0) and 0 < units <= capacity and count < 3:
             grouped[subject].append((candidate, units, count))
-    subjects = [subject for subject in CM_SCHOOL_SUBJECTS if grouped.get(subject)]
+    # Split each subject's share evenly among its apps that have units today
+    # (算数 = そろばん・図形), so one app cannot take the whole subject.
+    by_app, app_balance = defaultdict(list), {}
+    for subject in CM_SCHOOL_SUBJECTS:
+        sources = [s for s in CM_SCHOOL_SUBJECTS[subject][1] if any(c[0]['source_app'] == s for c in grouped.get(subject, ()))]
+        for source in sources:
+            by_app[source] = [row for row in grouped[subject] if row[0]['source_app'] == source]
+            app_balance[source] = balance[subject] / len(sources)
+    grouped, balance = by_app, app_balance
+    subjects = list(by_app)
     if not subjects:
         return []
     spent = dict.fromkeys(subjects, 0)
     for source, amount in subject_spent_ms.items():
-        subject = CM_SOURCE_SUBJECT.get(source)
-        if subject in spent:
-            spent[subject] += amount
+        if source in spent:
+            spent[source] += amount
     total_weight = sum(balance[subject] for subject in subjects)
     total_time = remaining_ms + sum(spent.values())
 
@@ -5020,8 +5028,7 @@ def cm_build_daily_plan(candidates, remaining_ms, today_counts, subject_spent_ms
     best = max(feasible, key=lambda used: (combined[used][0], used)) if feasible else max(combined)
     result = defaultdict(list)
     for candidate, count in combined[best][1]:
-        subject = CM_SOURCE_SUBJECT[candidate['source_app']]
-        result[subject].append({**candidate, 'repetitions': count,
+        result[candidate['source_app']].append({**candidate, 'repetitions': count,
                                 'planned_ms': candidate['duration_ms'] * count})
     ordered = []
     for rows in result.values():
@@ -6674,7 +6681,9 @@ def cm_plan_items_html(items, links=None):
         count=int(item.get('completed_count',0));total=int(item['repetitions']);done=item.get('done',False)
         source=SUBJECT_NAMES[item['source_app']]
         if category.startswith(source):category=category[len(source):].lstrip(' ·・')
-        subject=html.escape(source)+(' · '+html.escape(category) if category else '')
+        school=CM_SCHOOL_SUBJECTS.get(CM_SOURCE_SUBJECT.get(item['source_app']),(source,))[0]
+        heading=source if source.startswith(school) else school+'・'+source
+        subject=html.escape(heading)+(' · '+html.escape(category) if category else '')
         source=html.escape(source);basis='本人の実測' if item['duration_basis']=='measured' else '仮の目安'
         medals=''.join('<span class="cm-plan-medal cm-plan-medal-'+html.escape(m['grade'])+'" aria-label="'+GRADE_NAMES[m['grade']]+'メダル">'+GRADE_NAMES[m['grade']]+'</span>' for m in item.get('medals',[]))
         retry=total>0 and count>=total
