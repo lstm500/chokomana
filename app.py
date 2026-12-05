@@ -4089,29 +4089,56 @@ def cm_plan_rows(table, params):
     raise RuntimeError('learning history pagination limit reached')
 
 
-def cm_plan_settings(*, refresh=False):
+CM_DEFAULT_MINUTES_PER_AGE = 10
+CM_MINUTES_PER_AGE_OPTIONS = tuple(range(1, 31))
+CM_AGE_OPTIONS = tuple(range(1, 19))
+
+
+def cm_plan_time_settings(*, refresh=False):
+    """Age and minutes per year of age. Older databases without the column use 10."""
     profile = st.session_state['cm_profile']
     cache = st.session_state.get('cm_plan_settings')
-    if (not refresh and cache and cache['profile'] == profile
+    if (not refresh and cache and cache['profile'] == profile and 'minutes' in cache
             and cache.get('day') == now_jst().date().isoformat() and time.time() - cache['at'] < 30):
-        return cache['age']
-    rows = cm_account_request('GET', '/rest/v1/chokomana_learner_settings', params={
-        'profile_id': 'eq.' + profile, 'select': 'age', 'limit': '1'})
+        return cache
+    params = {'profile_id': 'eq.' + profile, 'limit': '1'}
+    can_save_minutes = True
+    try:
+        rows = cm_account_request('GET', '/rest/v1/chokomana_learner_settings',
+                                  params={**params, 'select': 'age,minutes_per_age'})
+    except RuntimeError as exc:
+        if 'HTTP 400' not in str(exc):
+            raise
+        rows = cm_account_request('GET', '/rest/v1/chokomana_learner_settings', params={**params, 'select': 'age'})
+        can_save_minutes = False
     if not isinstance(rows, list):
         raise RuntimeError('invalid settings response')
     age = rows[0]['age'] if rows else None
-    st.session_state['cm_plan_settings'] = {'profile': profile, 'age': age, 'at': time.time(), 'day':now_jst().date().isoformat()}
-    return age
+    minutes = (rows[0].get('minutes_per_age') if rows else None) or CM_DEFAULT_MINUTES_PER_AGE
+    if type(minutes) is not int or not 1 <= minutes <= 60:
+        minutes = CM_DEFAULT_MINUTES_PER_AGE
+    cache = {'profile': profile, 'age': age, 'minutes': minutes, 'can_save_minutes': can_save_minutes,
+             'at': time.time(), 'day': now_jst().date().isoformat()}
+    st.session_state['cm_plan_settings'] = cache
+    return cache
 
 
-def cm_save_plan_age(age):
+def cm_plan_settings(*, refresh=False):
+    return cm_plan_time_settings(refresh=refresh)['age']
+
+
+def cm_save_plan_age(age, minutes=None):
     if isinstance(age, bool) or not isinstance(age, int) or not 1 <= age <= 100:
         raise ValueError('年齢は1〜100歳で入力してください。')
+    if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= 60):
+        raise ValueError('掛け目は1〜60分で選んでください。')
     profile = st.session_state['cm_profile']
-    cm_account_request('POST', '/rest/v1/chokomana_learner_settings', {
-        'profile_id': profile, 'age': age, 'updated_at': datetime.now(timezone.utc).isoformat()},
+    data = {'profile_id': profile, 'age': age, 'updated_at': datetime.now(timezone.utc).isoformat()}
+    if minutes is not None:
+        data['minutes_per_age'] = minutes
+    cm_account_request('POST', '/rest/v1/chokomana_learner_settings', data,
         {'on_conflict': 'profile_id'}, 'resolution=merge-duplicates,return=minimal')
-    st.session_state['cm_plan_settings'] = {'profile': profile, 'age': age, 'at': time.time(), 'day':now_jst().date().isoformat()}
+    st.session_state.pop('cm_plan_settings', None)
     st.session_state.pop('cm_plan_snapshot', None)
 
 
@@ -6250,7 +6277,8 @@ def cm_review_plan_item(review):
         'done':bool(result), 'medals':[], 'completed_attempts':[]}
 
 
-def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozenset(), refresh=False):
+def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozenset(), refresh=False,
+                       minutes_per_age=CM_DEFAULT_MINUTES_PER_AGE):
     from uuid import uuid4
 
     profile = st.session_state['cm_profile']
@@ -6265,7 +6293,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     focus = cm_focused_menus(graduation_states)
     selection_context = {
         'planner_version': CM_PLANNER_VERSION, 'balance': balance, 'ready': sorted(ready),
-        'age': age, 'graduation': cm_graduation_fingerprint(graduation_states),
+        'age': age, 'minutes_per_age': minutes_per_age, 'graduation': cm_graduation_fingerprint(graduation_states),
         'excluded_sources': sorted(excluded_sources)}
     review_enabled = 'soroban' in ready - excluded_sources and balance[CM_SOURCE_SUBJECT['soroban']] > 0
     saved_payload = previous['payload'] if previous else {}
@@ -6316,7 +6344,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     extras = analysis.get('legacy_medal_ms_by_source', {})
     spent = cm_plan_subject_time(events, menus, profile, today, max(0, analysis['spent_ms']-sum(extras.values())))
     spent = {source: amount + extras.get(source, 0) for source, amount in spent.items()}
-    target = age * 10 * 60000
+    target = age * minutes_per_age * 60000
     remaining = max(0, target - analysis['spent_ms'])
     reached = analysis['spent_ms'] >= target * .95
     for menu in menus:
@@ -6381,12 +6409,14 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         prefer_kuku=kuku_ready and not pending_kuku and cm_kuku_today_count(analysis) == 0)
     covered_subjects = {CM_SOURCE_SUBJECT[source] for source in committed}
     covered_subjects.update(CM_SOURCE_SUBJECT[candidate['source_app']] for candidate in selected)
-    # Keep a task for every eligible subject even if the planned duration passes the guide.
+    # Add a task for an uncovered subject only when it still fits within the day's time.
+    used_ms = sum(c['duration_ms'] * c['repetitions'] for c in selected)
     for candidate in sorted(candidates, key=lambda c: (not c.get('focused'), -c['score'], c['duration_ms'], c['key'])):
         subject = CM_SOURCE_SUBJECT[candidate['source_app']]
-        if subject not in covered_subjects:
+        if subject not in covered_subjects and used_ms + candidate['duration_ms'] <= selection_ms:
             selected.append({**candidate, 'repetitions': 1})
             covered_subjects.add(subject)
+            used_ms += candidate['duration_ms']
     for candidate in selected:
         key = candidate['key']
         existing = items.get(key) or reusable.get(key)
@@ -6408,7 +6438,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     payload = {
         'planner_version': CM_PLANNER_VERSION, 'plan_schema': 2, 'selection_context': selection_context,
         'result_fingerprint': cm_plan_result_fingerprint(events, stamps, today),
-        'subject_spent_ms': spent, 'age': age, 'target_ms': target,
+        'subject_spent_ms': spent, 'age': age, 'minutes_per_age': minutes_per_age, 'target_ms': target,
         'spent_ms': analysis['spent_ms'], 'measured_ms': analysis['measured_ms'],
         'estimated_ms': analysis['estimated_ms'], 'missing_time': analysis['missing_time'],
         'partial_time': analysis['partial_time'], 'remaining_ms': remaining, 'planned_ms': planned,
@@ -6562,7 +6592,7 @@ def cm_visible_plan_items(payload):
     return [item for item in payload.get('items', []) if item['source_app'] not in excluded]
 
 
-def cm_plan_display_fallback(profile, day, age, balance, excluded, ready_sources):
+def cm_plan_display_fallback(profile, day, age, balance, excluded, ready_sources, minutes=CM_DEFAULT_MINUTES_PER_AGE):
     """Reuse a saved list only when its assignment settings still match."""
     try:
         row = cm_saved_daily_plan(profile, day)
@@ -6572,31 +6602,90 @@ def cm_plan_display_fallback(profile, day, age, balance, excluded, ready_sources
         return None
     payload = row['payload']
     context = payload.get('selection_context') or {}
-    if (context.get('age') != age or context.get('balance') != balance
+    if (context.get('age') != age or context.get('minutes_per_age', CM_DEFAULT_MINUTES_PER_AGE) != minutes
+            or context.get('balance') != balance
             or set(context.get('excluded_sources', [])) != excluded
             or set(context.get('ready', [])) != (ready_sources & CM_SOURCE_SUBJECT.keys())):
         return None
     return payload
 
 
+def cm_toggle_plan_panel(name):
+    current = st.session_state.get('cm_plan_panel')
+    st.session_state['cm_plan_panel'] = None if current == name else name
+
+
+def render_plan_time_panel(time_settings):
+    with st.container(border=True, key='cm_plan_time_panel'):
+        st.markdown('**1日の学習時間**')
+        age_now = time_settings['age']
+        minutes_now = time_settings['minutes']
+        age_col, minutes_col = st.columns(2, gap='small')
+        with age_col:
+            options = CM_AGE_OPTIONS if age_now in CM_AGE_OPTIONS or age_now is None else (*CM_AGE_OPTIONS, age_now)
+            age = st.selectbox('年齢', options, index=options.index(age_now) if age_now in options else 5,
+                               format_func=lambda v: f'{v}歳', key='cm_plan_time_age')
+        with minutes_col:
+            minutes = st.selectbox('掛け目（1歳あたりの分）', CM_MINUTES_PER_AGE_OPTIONS,
+                                   index=CM_MINUTES_PER_AGE_OPTIONS.index(minutes_now)
+                                   if minutes_now in CM_MINUTES_PER_AGE_OPTIONS else 9,
+                                   format_func=lambda v: f'×{v}分', key='cm_plan_time_minutes',
+                                   disabled=not time_settings['can_save_minutes'])
+        st.markdown(f'1日の目安：**{age}歳 × {minutes}分 = {age * minutes}分**')
+        if not time_settings['can_save_minutes']:
+            st.caption('掛け目を保存するには、データベースに minutes_per_age 列の追加が必要です。いまは×10分で計算します。')
+        if cm_button('保存', key='cm_plan_time_save', type='primary'):
+            try:
+                cm_save_plan_age(age, minutes if time_settings['can_save_minutes'] else None)
+            except ValueError as exc:
+                cm_error(str(exc))
+            except RuntimeError as exc:
+                cm_diag_record('operation', 'cm_save_plan_time', status='error', error=exc)
+                cm_error('保存できませんでした。もう一度お試しください。')
+            else:
+                st.session_state['cm_plan_panel'] = None
+                st.rerun()
+
+
+def render_plan_balance_panel():
+    with st.container(border=True, key='cm_subject_balance'):
+        st.markdown('**教科の配分**')
+        try:
+            settings = cm_plan_balance()
+        except (RuntimeError, ValueError) as exc:
+            cm_diag_record('operation', 'cm_plan_balance', status='error', error=exc)
+            cm_error('教科配分を読み込めませんでした。「更新」で再試行してください。')
+            return
+        render_subject_balance_editor(settings)
+
+
 def render_daily_plan(apps, return_event=None):
     with st.container(border=True,key='cm_daily_plan'):
+        panel = st.session_state.get('cm_plan_panel')
         with st.container(key='cm_plan_toolbar'):
-            title_col,refresh_col=st.columns([3,1],gap='small')
+            title_col,time_col,balance_col,refresh_col=st.columns([3,1.2,1.2,1],gap='small')
             with title_col:st.markdown('### きょう やること')
+            with time_col:cm_button('時間の設定',key='cm_plan_time_toggle',use_container_width=True,
+                                    icon=':material/schedule:',type='primary' if panel=='time' else 'secondary',
+                                    on_click=cm_toggle_plan_panel,args=('time',))
+            with balance_col:cm_button('教科の配分',key='cm_plan_balance_toggle',use_container_width=True,
+                                       icon=':material/tune:',type='primary' if panel=='balance' else 'secondary',
+                                       on_click=cm_toggle_plan_panel,args=('balance',))
             with refresh_col:refresh=cm_button('更新',key='cm_plan_refresh',use_container_width=True)
         try:
-            age = cm_plan_settings(refresh=refresh)
+            time_settings = cm_plan_time_settings(refresh=refresh)
         except RuntimeError:
             cm_error('学習設定を読み込めませんでした。')
             return
+        age, minutes_per_age = time_settings['age'], time_settings['minutes']
         if age is None:
             st.info('年齢を設定すると、今日やる学習を自動で選びます。')
-            if manager_url := cm_mimamori_url():
-                st.link_button('保護者の設定を開く', manager_url)
-            else:
-                render_plan_age()
+            render_plan_time_panel(time_settings)
             return
+        if panel == 'time':
+            render_plan_time_panel(time_settings)
+        elif panel == 'balance':
+            render_plan_balance_panel()
         cached = st.session_state.get('cm_plan_snapshot')
         ready_sources={a['id'] for a in apps if a['ready']}
         try:
@@ -6606,7 +6695,7 @@ def render_daily_plan(apps, return_event=None):
             return
         balance, excluded = settings['values'], settings['excluded']
         profile, day = st.session_state['cm_profile'], now_jst().date()
-        cache_key = (profile, day.isoformat(), age,
+        cache_key = (profile, day.isoformat(), age, minutes_per_age,
                      tuple(balance.items()), tuple(sorted(ready_sources)), tuple(sorted(excluded)))
         cache_matches = cached is not None and cached['key'] == cache_key
         if refresh or return_event or not cache_matches or time.time()-cached['at']>=30:
@@ -6614,7 +6703,8 @@ def render_daily_plan(apps, return_event=None):
                 feedback = (st.spinner('達成状況を更新しています…') if refresh or return_event
                             else nullcontext() if cache_matches else st.spinner('今日のリストを読み込んでいます…'))
                 with feedback:
-                    payload = cm_load_daily_plan(age, balance, ready_sources, excluded_sources=excluded, refresh=refresh)
+                    payload = cm_load_daily_plan(age, balance, ready_sources, excluded_sources=excluded, refresh=refresh,
+                                                 minutes_per_age=minutes_per_age)
                 cached = {'key':cache_key,'at':time.time(),'payload':payload}
                 st.session_state['cm_plan_snapshot']=cached
             except (RuntimeError,ValueError,KeyError,TypeError) as exc:
@@ -6623,7 +6713,7 @@ def render_daily_plan(apps, return_event=None):
                                trace_id=return_event['id'] if return_event else None,
                                stage=return_event['reason'] if return_event else None)
                 if not cache_matches:
-                    payload = cm_plan_display_fallback(profile, day, age, balance, excluded, ready_sources)
+                    payload = cm_plan_display_fallback(profile, day, age, balance, excluded, ready_sources, minutes_per_age)
                     if payload is None:
                         cm_error('今日のリストを読み込めませんでした。「更新」で再試行してください。')
                         return
@@ -6644,7 +6734,8 @@ def render_daily_plan(apps, return_event=None):
         planned_ms = p['planned_ms'] + (CM_SOROBAN_REVIEW_MS if review_visible and not review['result'] else 0)
         completed = sum(bool(item['done']) for item in visible_items)
         pending_count = len(visible_items) - completed
-        summary=f'<p class="cm-plan-summary">{age}歳 · 目安{age*10}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
+        minutes_per_age=p.get('minutes_per_age',CM_DEFAULT_MINUTES_PER_AGE)
+        summary=f'<p class="cm-plan-summary">{age}歳 × {minutes_per_age}分 · 目安{age*minutes_per_age}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
         if visible_items:
             progress = f'達成 {completed}／{len(visible_items)}件'
             if pending_count:
@@ -6677,15 +6768,14 @@ def render_daily_plan(apps, return_event=None):
         if unavailable:
             st.caption('いま選べる単元がない教科　' + '・'.join(unavailable))
         with st.expander('選び方・時間の目安について'):
-            settings_place = '「ちょこまな みまもり」' if cm_mimamori_url() else '「分析・管理」'
-            st.write(settings_place + 'で設定した教科配分をもとに課題を選びます。'
+            st.write('「教科の配分」で設定した配分をもとに、1日の目安時間に収まるように課題を選びます。'
                      '時間は目安です。今日の課題を一つずつ終えると達成になります。')
             st.write('教科の中では、初回の正答やメダルの傾向から、習得した分野は次の単元へ進み、'
                      'つまずいた分野は同じ単元の練習と復習を優先します。学習が同期されると、該当する課題の達成状況を更新します。')
             st.write('単元の復習間隔は正答が続くと1→3→7→14→30日へ延ばし、つまずくと翌日に戻します。')
             st.write('「もういちど 1もん」は、ざっくり名人で間違えた問題を約3日後に出します。'
                      '自力で正解したら約1週間後に類題を出します。1日1問までです。')
-            st.write('1日の目安は年齢×10分です。休憩は学習時間に含めません。'
+            st.write(f'1日の目安は年齢×{minutes_per_age}分です（「時間の設定」で変更できます）。休憩は学習時間に含めません。'
                      '同じ単元は1日3回を目安にします。配分を変更しても、完了済み・進行中の課題は残ります。')
             st.write('「学習しない」にした分類はここに表示されません。学んだ記録は残ります。')
             st.write('所要時間は保証値ではありません。同じ条件の完了記録が3回以上そろうと直近10回までの実測中央値を使い、それまでは仮の目安を表示します。')
