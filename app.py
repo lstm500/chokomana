@@ -2409,6 +2409,7 @@ def render_navigation() -> None:
             with col:
                 if cm_button(label, key="nav_" + page, use_container_width=True,
                              type="primary" if st.session_state.cm_page == page else "secondary"):
+                    st.session_state.pop('cm_plan_panel', None)
                     if page == "today":
                         _open_today()
                     else:
@@ -4318,6 +4319,7 @@ def render_subject_balance_editor(settings):
         else:
             values = chosen
             st.success('教科配分を保存しました。今日の残りの課題に反映します。')
+            st.session_state['cm_plan_balance_saved'] = True
     if error := st.session_state.pop('cm_plan_source_error', None):
         cm_error(error)
     if message := st.session_state.pop('cm_plan_source_message', None):
@@ -6825,6 +6827,7 @@ def render_plan_time_panel(time_settings):
                 cm_error('保存できませんでした。もう一度お試しください。')
             else:
                 st.session_state['cm_plan_panel'] = None
+                st.toast('学習時間を保存しました。')
                 st.rerun()
 
 
@@ -6838,6 +6841,10 @@ def render_plan_balance_panel():
             cm_error('教科配分を読み込めませんでした。「更新」で再試行してください。')
             return
         render_subject_balance_editor(settings)
+    if st.session_state.pop('cm_plan_balance_saved', False):
+        st.session_state['cm_plan_panel'] = None
+        st.toast('教科配分を保存しました。')
+        st.rerun()
 
 
 def render_daily_plan(apps, return_event=None):
@@ -6853,6 +6860,8 @@ def render_daily_plan(apps, return_event=None):
                                        icon=':material/tune:',type='primary' if panel=='balance' else 'secondary',
                                        on_click=cm_toggle_plan_panel,args=('balance',))
             with refresh_col:refresh=cm_button('更新',key='cm_plan_refresh',use_container_width=True)
+        if refresh and panel:
+            st.session_state['cm_plan_panel'] = panel = None
         try:
             time_settings = cm_plan_time_settings(refresh=refresh)
         except RuntimeError:
