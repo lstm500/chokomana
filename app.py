@@ -4105,7 +4105,7 @@ def cm_plan_time_settings(*, refresh=False):
     can_save_minutes = True
     try:
         rows = cm_account_request('GET', '/rest/v1/chokomana_learner_settings',
-                                  params={**params, 'select': 'age,minutes_per_age'})
+                                  params={**params, 'select': 'age,minutes_per_year'})
     except RuntimeError as exc:
         if 'HTTP 400' not in str(exc):
             raise
@@ -4114,8 +4114,8 @@ def cm_plan_time_settings(*, refresh=False):
     if not isinstance(rows, list):
         raise RuntimeError('invalid settings response')
     age = rows[0]['age'] if rows else None
-    minutes = (rows[0].get('minutes_per_age') if rows else None) or CM_DEFAULT_MINUTES_PER_AGE
-    if type(minutes) is not int or not 1 <= minutes <= 60:
+    minutes = (rows[0].get('minutes_per_year') if rows else None) or CM_DEFAULT_MINUTES_PER_AGE
+    if type(minutes) is not int or not 1 <= minutes <= 30:
         minutes = CM_DEFAULT_MINUTES_PER_AGE
     cache = {'profile': profile, 'age': age, 'minutes': minutes, 'can_save_minutes': can_save_minutes,
              'at': time.time(), 'day': now_jst().date().isoformat()}
@@ -4130,12 +4130,12 @@ def cm_plan_settings(*, refresh=False):
 def cm_save_plan_age(age, minutes=None):
     if isinstance(age, bool) or not isinstance(age, int) or not 1 <= age <= 100:
         raise ValueError('年齢は1〜100歳で入力してください。')
-    if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= 60):
-        raise ValueError('掛け目は1〜60分で選んでください。')
+    if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= 30):
+        raise ValueError('掛け目は1〜30分で選んでください。')
     profile = st.session_state['cm_profile']
     data = {'profile_id': profile, 'age': age, 'updated_at': datetime.now(timezone.utc).isoformat()}
     if minutes is not None:
-        data['minutes_per_age'] = minutes
+        data['minutes_per_year'] = minutes
     cm_account_request('POST', '/rest/v1/chokomana_learner_settings', data,
         {'on_conflict': 'profile_id'}, 'resolution=merge-duplicates,return=minimal')
     st.session_state.pop('cm_plan_settings', None)
@@ -6379,7 +6379,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     focus = cm_focused_menus(graduation_states)
     selection_context = {
         'planner_version': CM_PLANNER_VERSION, 'balance': balance, 'ready': sorted(ready),
-        'age': age, 'minutes_per_age': minutes_per_age, 'graduation': cm_graduation_fingerprint(graduation_states),
+        'age': age, 'minutes_per_year': minutes_per_age, 'graduation': cm_graduation_fingerprint(graduation_states),
         'excluded_sources': sorted(excluded_sources)}
     review_enabled = 'soroban' in ready - excluded_sources and balance[CM_SOURCE_SUBJECT['soroban']] > 0
     saved_payload = previous['payload'] if previous else {}
@@ -6529,7 +6529,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     payload = {
         'planner_version': CM_PLANNER_VERSION, 'plan_schema': 2, 'selection_context': selection_context,
         'result_fingerprint': cm_plan_result_fingerprint(events, stamps, today),
-        'subject_spent_ms': spent, 'age': age, 'minutes_per_age': minutes_per_age, 'target_ms': target,
+        'subject_spent_ms': spent, 'age': age, 'minutes_per_year': minutes_per_age, 'target_ms': target,
         'spent_ms': analysis['spent_ms'], 'measured_ms': analysis['measured_ms'],
         'estimated_ms': analysis['estimated_ms'], 'missing_time': analysis['missing_time'],
         'partial_time': analysis['partial_time'], 'remaining_ms': remaining, 'planned_ms': planned,
@@ -6693,7 +6693,7 @@ def cm_plan_display_fallback(profile, day, age, balance, excluded, ready_sources
         return None
     payload = row['payload']
     context = payload.get('selection_context') or {}
-    if (context.get('age') != age or context.get('minutes_per_age', CM_DEFAULT_MINUTES_PER_AGE) != minutes
+    if (context.get('age') != age or context.get('minutes_per_year', CM_DEFAULT_MINUTES_PER_AGE) != minutes
             or context.get('balance') != balance
             or set(context.get('excluded_sources', [])) != excluded
             or set(context.get('ready', [])) != (ready_sources & CM_SOURCE_SUBJECT.keys())):
@@ -6724,7 +6724,7 @@ def render_plan_time_panel(time_settings):
                                    disabled=not time_settings['can_save_minutes'])
         st.markdown(f'1日の目安：**{age}歳 × {minutes}分 = {age * minutes}分**')
         if not time_settings['can_save_minutes']:
-            st.caption('掛け目を保存するには、データベースに minutes_per_age 列の追加が必要です。いまは×10分で計算します。')
+            st.caption('掛け目を保存するには、データベースに minutes_per_year 列の追加が必要です。いまは×10分で計算します。')
         if cm_button('保存', key='cm_plan_time_save', type='primary'):
             try:
                 cm_save_plan_age(age, minutes if time_settings['can_save_minutes'] else None)
@@ -6825,7 +6825,7 @@ def render_daily_plan(apps, return_event=None):
         planned_ms = p['planned_ms'] + (CM_SOROBAN_REVIEW_MS if review_visible and not review['result'] else 0)
         completed = sum(bool(item['done']) for item in visible_items)
         pending_count = len(visible_items) - completed
-        minutes_per_age=p.get('minutes_per_age',CM_DEFAULT_MINUTES_PER_AGE)
+        minutes_per_age=p.get('minutes_per_year',CM_DEFAULT_MINUTES_PER_AGE)
         summary=f'<p class="cm-plan-summary">{age}歳 × {minutes_per_age}分 · 目安{age*minutes_per_age}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
         if visible_items:
             progress = f'達成 {completed}／{len(visible_items)}件'
