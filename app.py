@@ -4055,7 +4055,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-11-daily-coverage'
+CM_PLANNER_VERSION = 'adaptive-12-graduated-checks'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -4767,6 +4767,59 @@ def cm_english_candidates(menus, analysis, today, focus=()):
     return result
 
 
+CM_GRADUATED_CHECK_DAYS = 30        # 修了後、最後に解いた日からこの日数で確認する
+CM_GRADUATED_RECHECK_DAYS = 7       # 修了後の確認で正答率が70%未満だった場合
+CM_GRADUATED_CHECK_PER_DAY = 1
+
+
+def cm_graduated_dates(states):
+    """Manual graduation day per unit; question-level recognition has no single day."""
+    dates = {}
+    for row in states:
+        for key, value in (row.get('items') or {}).items():
+            record = value.get('record') if isinstance(value, dict) else None
+            if key.startswith('unit:') and isinstance(record, dict):
+                when = cm_plan_date(record.get('graduated_at'))
+                if when:
+                    dates[(row['source_app'], key[5:])] = when.astimezone(TOKYO).date()
+    return dates
+
+
+def cm_graduated_check_candidates(menus, analysis, today, graduated, graduated_on):
+    """Occasionally revisit graduated units. Unit-level evidence only; at most one per day."""
+    stats = analysis['stats']
+    options = []
+    for m in menus:
+        ident = (m['source_app'], m['menu_id'])
+        if ident not in graduated or not cm_daily_menu_allowed(m, True):
+            continue
+        if m['source_app'] == 'english' or 'reading_aloud' in m.get('mode_options', []):
+            continue
+        key = (m['source_app'], m['menu_id'], m['content_version'])
+        ss = stats.get(key) or {}
+        last = ss.get('last_day')
+        since = graduated_on.get(ident)
+        if last is None and since is None:
+            continue  # No evidence of when it was last practised.
+        base = max(d for d in (last, since) if d is not None)
+        # A low score counts only when it was earned after the unit was graduated.
+        failed = bool(ss.get('weak')) and last is not None and (since is None or last > since)
+        due = base + timedelta(days=CM_GRADUATED_RECHECK_DAYS if failed else CM_GRADUATED_CHECK_DAYS)
+        if due > today:
+            continue
+        estimate = analysis['durations'].get(key)
+        measured = estimate and estimate['question_count'] == m.get('question_count_default')
+        duration = estimate['ms'] if measured else m['estimated_duration_ms']
+        if duration <= 0:
+            continue
+        options.append(((today - due).days, -base.toordinal(), {
+            **m, 'duration_ms': int(duration), 'duration_basis': 'measured' if measured else 'provisional',
+            'reason': '修了した単元の たしかめ（前回うまくいかなかった）' if failed else '修了した単元の たしかめ',
+            'score': 104, 'key': key, 'accuracy': ss.get('accuracy'), 'graduated_check': True}))
+    options.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    return [row[2] for row in options[:CM_GRADUATED_CHECK_PER_DAY]]
+
+
 def cm_build_daily_plan(candidates, remaining_ms, today_counts, subject_spent_ms, balance, *, prefer_kuku=False):
     """Allocate by school-subject time first, then choose the best units for that time."""
     from collections import defaultdict
@@ -5213,6 +5266,308 @@ CM_ANALYSIS_REVIEW_THRESHOLD = 0.70
 CM_ANALYSIS_GRADUATION_RECOMMENDATION = 0.90
 
 
+# ---- まちがいのくせ / 問題ビューア ----
+CM_MISTAKE_DAYS = 30
+CM_MISTAKE_MIN_GROUP = 10      # 読み上げ・音声の比較に必要な各側の回答数
+CM_MISTAKE_GAP = 0.15          # 比較で「差がある」とする正答率の差
+CM_MISTAKE_RUSH_RATIO = 0.5    # 本人の正解時の中央値に対する、速すぎる回答の比率
+CM_MISTAKE_SKILL_GAP = 0.20    # 単元内のタイプ別正答率が単元平均よりこれ以上低い
+CM_MISTAKE_EXAMPLES = 6
+
+
+def cm_ruby_plain(value):
+    return re.sub(r'\[\[([^|\]]+)\|([^\]]+)\]\]', r'\1（\2）', str(value if value is not None else ''))
+
+
+def cm_mistake_load(profile, days=CM_MISTAKE_DAYS):
+    since = (now_jst() - timedelta(days=days)).astimezone(timezone.utc).isoformat()
+    owned = {'profile_id': 'eq.' + profile, 'occurred_at': 'gte.' + since, 'order': 'occurred_at,event_id'}
+    responses, items, starts, labels = cm_parallel_reads(
+        lambda: cm_plan_rows('chokomana_learning_events', {**owned, 'event_type': 'eq.response_submitted',
+            'select': 'source_app,attempt_id,occurrence_id,question_id,content_version,occurred_at,'
+                      'ri:payload->response_index,rs:payload->>response_status,am:payload->>assessment_method,'
+                      'ok:payload->is_correct,rv:payload->response_value,lat:payload->answer_latency_ms,'
+                      'im:payload->>input_method,sp:payload->>speech_status,ra:payload->question_read_aloud,'
+                      'sup:payload->support_before_response,sub:payload->substep_id'}),
+        lambda: cm_plan_rows('chokomana_learning_events', {**owned, 'event_type': 'eq.item_presented',
+            'select': 'source_app,attempt_id,occurrence_id,pk:payload->>presentation_kind,'
+                      'par:payload->>parent_occurrence_id,aeb:payload->answer_exposed_before,'
+                      'fam:payload->>question_family_id,sk:payload->skill_ids'}),
+        lambda: cm_plan_rows('chokomana_learning_events', {**owned, 'event_type': 'eq.session_started',
+            'select': 'source_app,attempt_id,menu:payload->>menu_id'}),
+        lambda: cm_plan_rows('chokomana_learning_catalog', {'entry_type': 'eq.menu',
+            'select': 'source_app,entry_id,label:payload->>label', 'order': 'source_app,entry_id'}),
+    )
+    names = {(row['source_app'], row['entry_id']): row.get('label') or row['entry_id'] for row in labels}
+    return cm_mistake_analyze(responses, items, starts, names)
+
+
+def cm_mistake_analyze(responses, items, starts, labels):
+    """Patterns in first, unaided, automatically scored answers. Suggestions, not a diagnosis."""
+    from collections import defaultdict
+    from statistics import median
+
+    item_by = {(r['source_app'], r['occurrence_id']): r for r in items if r.get('occurrence_id')}
+    menu_by = {(r['source_app'], r['attempt_id']): r.get('menu') for r in starts}
+    first, retry_ok, seen = [], {}, set()
+    for r in sorted(responses, key=lambda r: r['occurred_at']):
+        src, occ = r['source_app'], r.get('occurrence_id')
+        it = item_by.get((src, occ))
+        if (not it or r.get('ri') != 1 or r.get('rs') != 'answered' or r.get('am') != 'automatic'
+                or not isinstance(r.get('ok'), bool) or r.get('sub') is not None or (src, occ) in seen):
+            continue
+        seen.add((src, occ))
+        if it.get('pk') == 'retry' or it.get('par'):
+            if it.get('par'):
+                retry_ok.setdefault((src, it['par']), r['ok'])
+            continue
+        sup = r.get('sup')
+        clean = (isinstance(sup, dict) and sup.get('hint_count') == 0 and sup.get('parent_help') is not True
+                 and all(sup.get(k) is False for k in ('explanation_seen', 'answer_seen', 'worked_example_seen'))
+                 and it.get('aeb') is False)
+        if not clean:
+            continue
+        lat = r.get('lat')
+        first.append({'src': src, 'occ': occ, 'qid': r.get('question_id'), 'ver': r.get('content_version'),
+                      'ok': r['ok'], 'rv': r.get('rv'), 'lat': lat if isinstance(lat, (int, float)) else None,
+                      'ra': r.get('ra'), 'im': r.get('im'), 'sp': r.get('sp'),
+                      'menu': menu_by.get((src, r['attempt_id'])),
+                      'kind': it.get('fam') or ','.join(it.get('sk') or [])})
+
+    def rate(rows):
+        return sum(x['ok'] for x in rows) / len(rows) if rows else None
+
+    def unit(src, menu):
+        return f"{SUBJECT_NAMES.get(src, src)}・{cm_ruby_plain(labels.get((src, menu), menu or '単元不明'))}"
+
+    def example(x, note=''):
+        return {'source': x['src'], 'question_id': x['qid'], 'version': x['ver'], 'note': note}
+
+    findings = []
+    wrong = [x for x in first if not x['ok']]
+
+    # 1. 同じ問題で同じ答えを選んでまちがえる（思い込み）
+    repeat = defaultdict(list)
+    for x in wrong:
+        if x['qid'] and x['rv'] is not None:
+            repeat[(x['src'], x['qid'], json.dumps(x['rv'], sort_keys=True, ensure_ascii=False))].append(x)
+    repeated = sorted((rows for rows in repeat.values() if len(rows) >= 2), key=len, reverse=True)
+    if repeated:
+        findings.append({'kind': 'repeat', 'title': '同じ問題で、同じ答えを選んでまちがえる',
+            'detail': f'{len(repeated)}問。思い込みで覚えている可能性があります。'
+                      '正解を教える前に「どうしてそれを選んだの？」と理由を聞くと、ずれている所が分かります。',
+            'count': len(repeated),
+            'examples': [example(rows[-1], f'{len(rows)}回 同じ答え') for rows in repeated[:CM_MISTAKE_EXAMPLES]]})
+
+    # 2. 速すぎる誤答（あわて・早とちり）
+    by_menu = defaultdict(list)
+    for x in first:
+        by_menu[(x['src'], x['menu'])].append(x)
+    for (src, menu), rows in by_menu.items():
+        times = [x['lat'] for x in rows if x['ok'] and x['lat']]
+        if len(times) < 5:
+            continue
+        limit = median(times) * CM_MISTAKE_RUSH_RATIO
+        misses = [x for x in rows if not x['ok']]
+        rushed = [x for x in misses if x['lat'] is not None and x['lat'] < limit]
+        if len(rushed) >= 3 and len(rushed) >= .4 * len(misses):
+            findings.append({'kind': 'rush', 'title': '答えるのが速すぎるときに まちがえる',
+                'detail': f'{unit(src, menu)}：まちがい{len(misses)}回のうち{len(rushed)}回が、'
+                          f'ふだんの正解の半分以下の時間（{limit/1000:.1f}秒未満）でした。'
+                          '問題を最後まで読む・聞く前に答えている可能性があります。',
+                'count': len(rushed), 'examples': [example(x, f'{x["lat"]/1000:.1f}秒') for x in rushed[-CM_MISTAKE_EXAMPLES:]]})
+
+    by_source = defaultdict(list)
+    for x in first:
+        by_source[x['src']].append(x)
+    for src, rows in by_source.items():
+        name = SUBJECT_NAMES.get(src, src)
+        # 3. 読み上げの有無
+        on = [x for x in rows if x['ra'] is True]
+        off = [x for x in rows if x['ra'] is False]
+        if len(on) >= CM_MISTAKE_MIN_GROUP and len(off) >= CM_MISTAKE_MIN_GROUP and rate(on) - rate(off) >= CM_MISTAKE_GAP:
+            findings.append({'kind': 'reading', 'title': '自分で読むと正答率が下がる',
+                'detail': f'{name}：読み上げあり {rate(on):.0%}（{len(on)}問）／なし {rate(off):.0%}（{len(off)}問）。'
+                          '内容ではなく、文字を読むところでつまずいている可能性があります。',
+                'count': len(off), 'examples': [example(x, '読み上げなし') for x in off if not x['ok']][-CM_MISTAKE_EXAMPLES:]})
+        # 4. 音声で答えたとき
+        voice = [x for x in rows if x['im'] == 'speech']
+        other = [x for x in rows if x['im'] not in (None, 'speech')]
+        if len(voice) >= CM_MISTAKE_MIN_GROUP and len(other) >= CM_MISTAKE_MIN_GROUP and rate(other) - rate(voice) >= CM_MISTAKE_GAP:
+            unsure = sum(1 for x in voice if not x['ok'] and x['sp'] in ('uncertain', 'corrected', 'recognition_failed'))
+            findings.append({'kind': 'speech', 'title': '声で答えると正答率が下がる',
+                'detail': f'{name}：声 {rate(voice):.0%}（{len(voice)}問）／タップなど {rate(other):.0%}（{len(other)}問）。'
+                          + (f'声のまちがいのうち{unsure}回は聞き取りがあいまいでした。' if unsure else '')
+                          + '言い方か聞き取りの問題か、実際の回答を一緒に確認してください。',
+                'count': len(voice), 'examples': [example(x, '声で回答') for x in voice if not x['ok']][-CM_MISTAKE_EXAMPLES:]})
+
+    # 5. 同じ単元の中で苦手なタイプ
+    for (src, menu), rows in by_menu.items():
+        kinds = defaultdict(list)
+        for x in rows:
+            if x['kind']:
+                kinds[x['kind']].append(x)
+        if len(kinds) < 2:
+            continue
+        overall = rate(rows)
+        for kind, group in kinds.items():
+            if len(group) >= 5 and overall - rate(group) >= CM_MISTAKE_SKILL_GAP:
+                findings.append({'kind': 'skill', 'title': '同じ単元の中で、苦手なタイプがある',
+                    'detail': f'{unit(src, menu)}：単元全体 {overall:.0%} に対して、「{kind}」は {rate(group):.0%}（{len(group)}問）。'
+                              '単元は修了でも、このタイプだけ練習が必要かもしれません。',
+                    'count': len(group), 'examples': [example(x, kind) for x in group if not x['ok']][-CM_MISTAKE_EXAMPLES:]})
+
+    # 6. もう一度だと正解できる（見落とし）
+    retried = [(x, retry_ok[(x['src'], x['occ'])]) for x in wrong if (x['src'], x['occ']) in retry_ok]
+    fixed = [x for x, ok in retried if ok]
+    if len(fixed) >= 3 and len(fixed) >= .6 * len(retried):
+        findings.append({'kind': 'retry', 'title': 'もう一度やると正解できる',
+            'detail': f'やり直した{len(retried)}問のうち{len(fixed)}問は正解しました。'
+                      '分かっているのに最初に見落としている可能性があります。答える前に一度見直す習慣が役立ちます。',
+            'count': len(fixed), 'examples': [example(x, 'やり直しで正解') for x in fixed[-CM_MISTAKE_EXAMPLES:]]})
+
+    order = {'repeat': 0, 'rush': 1, 'reading': 2, 'speech': 3, 'skill': 4, 'retry': 5}
+    findings.sort(key=lambda f: (order[f['kind']], -f['count']))
+    return {'findings': findings, 'answers': len(first), 'wrong': len(wrong)}
+
+
+def cm_question_lookup(question_id, source=None, version=None):
+    """Find a question by ID in the shared catalog, falling back to the presented snapshot."""
+    question_id = str(question_id or '').strip()
+    if not question_id or len(question_id) > 300:
+        return None
+    params = {'entry_type': 'eq.question', 'entry_id': 'eq.' + question_id,
+              'select': 'source_app,entry_id,content_version,payload', 'order': 'published_at.desc.nullslast', 'limit': '5'}
+    if source:
+        params['source_app'] = 'eq.' + source
+    rows = cm_account_request('GET', '/rest/v1/chokomana_learning_catalog', params=params) or []
+    row = next((r for r in rows if version and r.get('content_version') == version), rows[0] if rows else None)
+    profile = st.session_state['cm_profile']
+    history = cm_account_request('GET', '/rest/v1/chokomana_learning_events', params={
+        'profile_id': 'eq.' + profile, 'question_id': 'eq.' + question_id, 'event_type': 'eq.response_submitted',
+        'select': 'source_app,occurred_at,ok:payload->is_correct,ri:payload->response_index,'
+                  'lat:payload->answer_latency_ms,ra:payload->question_read_aloud,im:payload->>input_method',
+        'order': 'occurred_at.desc', 'limit': '10'}) or []
+    snapshot = None
+    if not row:
+        presented = cm_account_request('GET', '/rest/v1/chokomana_learning_events', params={
+            'profile_id': 'eq.' + profile, 'question_id': 'eq.' + question_id, 'event_type': 'eq.item_presented',
+            'select': 'source_app,content_version,snapshot:payload->question_snapshot',
+            'order': 'occurred_at.desc', 'limit': '1'}) or []
+        if not presented and not history:
+            return None
+        if presented:
+            snapshot = presented[0]
+            row = {'source_app': snapshot['source_app'], 'entry_id': question_id,
+                   'content_version': snapshot.get('content_version'), 'payload': {}}
+        else:
+            row = {'source_app': history[0]['source_app'], 'entry_id': question_id, 'content_version': None, 'payload': {}}
+    return {'row': row, 'snapshot': (snapshot or {}).get('snapshot'), 'history': history}
+
+
+def cm_open_question(question_id, source=None, version=None):
+    st.session_state['cm_question_view'] = {'question_id': question_id, 'source': source, 'version': version}
+
+
+def cm_question_button(item, key):
+    label = item['question_id'] + (f'（{item["note"]}）' if item.get('note') else '')
+    cm_button('問題ID ' + label, key=key, help='この問題を表示', on_click=cm_open_question,
+              args=(item['question_id'], item.get('source'), item.get('version')))
+
+
+def render_question_viewer():
+    view = st.session_state.get('cm_question_view')
+    if not view:
+        return
+    with st.container(border=True, key='cm_question_viewer'):
+        head, close = st.columns([4, 1], vertical_alignment='center')
+        head.markdown(f'#### 問題 `{html.escape(view["question_id"])}`')
+        if cm_button('閉じる', key='cm_question_close', use_container_width=True):
+            st.session_state.pop('cm_question_view', None)
+            st.rerun()
+        try:
+            found = cm_question_lookup(view['question_id'], view.get('source'), view.get('version'))
+        except (RuntimeError, ValueError, KeyError, TypeError, OSError) as exc:
+            cm_diag_record('operation', 'cm_question_lookup', status='error', error=exc)
+            cm_error('問題を読み込めませんでした。')
+            return
+        if not found:
+            st.info('この問題IDは見つかりませんでした。IDをコピーして貼り付けてください。')
+            return
+        row = found['row']
+        payload = row.get('payload') or {}
+        snap = payload.get('content_snapshot') or payload.get('snapshot') or found['snapshot'] or {}
+        st.caption(f'{SUBJECT_NAMES.get(row["source_app"], row["source_app"])}'
+                   + (f' · 版 {row["content_version"]}' if row.get('content_version') else '')
+                   + (' · 単元 ' + '、'.join(payload['menu_ids']) if payload.get('menu_ids') else ''))
+        shown = set()
+        for key, title in (('prompt', '問題'), ('question', '問題'), ('word', 'ことば'), ('passage', '本文'),
+                           ('options', '選択肢'), ('choices', '選択肢'), ('answer', '答え'),
+                           ('correct_answer', '答え'), ('hint', 'ヒント'), ('explanation', '解説')):
+            value = snap.get(key)
+            if value in (None, '', []) or title in shown:
+                continue
+            shown.add(title)
+            if isinstance(value, list):
+                value = '／'.join(cm_ruby_plain(v.get('label') or v.get('text') or json.dumps(v, ensure_ascii=False))
+                                 if isinstance(v, dict) else cm_ruby_plain(v) for v in value)
+            elif not isinstance(value, str):
+                value = json.dumps(value, ensure_ascii=False)
+            st.markdown(f'**{title}**　{html.escape(cm_ruby_plain(value))}', unsafe_allow_html=True)
+        if not shown:
+            st.caption('問題文は登録されていません。下の保存データを確認してください。')
+        if found['history']:
+            st.markdown('**この問題の最近の回答**')
+            for h in found['history']:
+                when = cm_plan_date(h['occurred_at'])
+                mark = '○' if h.get('ok') is True else '×' if h.get('ok') is False else '—'
+                extra = [f'{h["lat"]/1000:.1f}秒' if isinstance(h.get('lat'), (int, float)) else '',
+                         '読み上げあり' if h.get('ra') is True else '読み上げなし' if h.get('ra') is False else '',
+                         '声' if h.get('im') == 'speech' else '', '' if h.get('ri') in (1, None) else 'やり直し']
+                st.text(f'{when.astimezone(TOKYO):%m/%d %H:%M}　{mark}　' + '　'.join(x for x in extra if x)
+                        if when else mark)
+        with st.expander('保存データ（すべて）'):
+            st.json({'catalog': payload, 'presented_snapshot': found['snapshot']}, expanded=False)
+
+
+def render_question_search():
+    with st.form('cm_question_search', clear_on_submit=False, border=False):
+        text, go = st.columns([4, 1], vertical_alignment='bottom')
+        value = text.text_input('問題IDで さがす', key='cm_question_search_id', placeholder='例：opposite-0:b488293216510f8e')
+        if cm_form_submit_button('表示', key='cm_question_search_go', use_container_width=True) and value.strip():
+            cm_open_question(value.strip())
+
+
+def render_mistake_patterns():
+    with st.container(border=True, key='cm_mistake_panel'):
+        st.markdown(f'#### まちがいのくせ（直近{CM_MISTAKE_DAYS}日）')
+        st.caption('ヒントや解説を見ずに、最初に自分で答えた記録だけで集計します。傾向の目安で、診断ではありません。')
+        profile = st.session_state['cm_profile']
+        cached = st.session_state.get('cm_mistake_data')
+        if cm_button('分析する' if not cached else '分析し直す', key='cm_mistake_run'):
+            try:
+                with st.spinner('回答記録を集計しています…'):
+                    cached = {'profile': profile, 'data': cm_mistake_load(profile)}
+                st.session_state['cm_mistake_data'] = cached
+            except (RuntimeError, ValueError, KeyError, TypeError, OSError) as exc:
+                cm_diag_record('operation', 'cm_mistake_load', status='error', error=exc)
+                cm_error('回答記録を読み込めませんでした。もう一度お試しください。')
+                return
+        if not cached or cached['profile'] != profile:
+            return
+        data = cached['data']
+        st.caption(f'対象 {data["answers"]}問（まちがい {data["wrong"]}問）')
+        if not data['findings']:
+            st.info('目立つくせは見つかりませんでした。記録が増えると見つかりやすくなります。')
+            return
+        for index, f in enumerate(data['findings']):
+            st.markdown(f'**{html.escape(f["title"])}**')
+            st.write(f['detail'])
+            for n, item in enumerate(f['examples']):
+                if item.get('question_id'):
+                    cm_question_button(item, f'cm_mistake_q_{index}_{n}')
+
+
 def cm_analysis_review_units(apps):
     pending = []
     for source, units in apps.items():
@@ -5363,10 +5718,12 @@ def render_analysis_review_detail(ident, source, entry):
             return
         st.caption(f'直近5回のうち、問題別記録がある{entry.get("review_coverage", 0)}回を集計。'
                    '誤答回数が多い順に最大6問を表示します。')
-        for item in detail['questions']:
-            prompt = html.escape(item['問題'])
+        for n, (item, (version, question_id, _, _)) in enumerate(zip(detail['questions'], entry.get('review_questions', []))):
+            prompt = html.escape(cm_ruby_plain(item['問題']))
             st.markdown(f'<div class="cm-analysis-unit"><strong>{item["誤答回数"]}誤答 / {item["出題回数"]}出題</strong>'
                         f'　{prompt}</div>', unsafe_allow_html=True)
+            cm_question_button({'question_id': question_id, 'source': source, 'version': version},
+                               f'cm_analysis_detail_q_{ident}_{n}')
         st.markdown('**対策**')
         if detail['status'] == 'ai':
             st.markdown('<div class="cm-analysis-unit">' + html.escape(detail['advice']).replace('\n','<br>') + '</div>',
@@ -5492,6 +5849,9 @@ def render_analysis_management():
             st.markdown(f'#### 修了推奨（{len(recommended)}単元）')
             st.caption(f'直近5回の平均正答率が{CM_ANALYSIS_GRADUATION_RECOMMENDATION:.0%}以上の未認定単元')
             render_analysis_priority_rows(recommended, saved_by_source, kind='unit')
+        render_question_search()
+        render_question_viewer()
+        render_mistake_patterns()
 
     units = {(source, key): dict(entry)
              for source in sources for key, entry in cached['apps'][source].items()}
@@ -5967,6 +6327,10 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     enabled_sources = {source for source in ready - excluded_sources if balance[CM_SOURCE_SUBJECT[source]] > 0}
     candidates = [candidate for candidate in cm_plan_candidates(menus, analysis, today, focus - graduated)
                   if candidate['source_app'] in enabled_sources and candidate['key'][:2] not in graduated]
+    candidates += [candidate for candidate in cm_graduated_check_candidates(
+                       menus, analysis, today, graduated, cm_graduated_dates(graduation_states))
+                   if candidate['source_app'] in enabled_sources]
+    check_keys = {candidate['key'] for candidate in candidates if candidate.get('graduated_check')}
 
     created = old.get('generated_at') or now
     day_start = datetime.combine(today, datetime.min.time(), TOKYO).isoformat()
@@ -5989,7 +6353,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         key = (item['source_app'], item['menu_id'], item['content_version'])
         has_started = cm_plan_started(item, open_starts)
         reusable[key] = item
-        keep_assignment = migrate and key[0] in enabled_sources and key[:2] not in graduated
+        keep_assignment = (migrate and key[0] in enabled_sources
+                           and (key[:2] not in graduated or key in check_keys))
         if not keep_assignment:
             if not item['completed_count'] and not has_started:
                 continue
