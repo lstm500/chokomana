@@ -656,13 +656,65 @@ def cm_support_html(rows, key, source=None):
         name=html.escape(str(actor.get('name') or 'おうちの人'),quote=True)
         color=CM_SUPPORT_COLORS.get(actor.get('color'),'#43814d')
         anchor=cm_notice_anchor('stamp','',row['id']) if row.get('id') else ''
-        gold='<br>🥇 金メダル1枚' if row.get('gift_char') else ''
-        message=('<br><span class="cm-stamp-message">'+html.escape(str(row['message_text']),quote=True)+'</span>') if row.get('message_text') else ''
-        mark=('🥇' if gold else '')+('✉' if message else '')
-        parts.append('<details id="'+anchor+'" class="cm-stamp-receipt"><summary style="border-color:'+color+'" aria-label="送信者とメッセージを確認">'+art+('<span class="cm-stamp-mark">'+mark+'</span>' if mark else '')+'</summary><span class="cm-stamp-sender">'+name+gold+message+'</span></details>')
+        gold='🥇' if row.get('gift_char') else ''
+        message = row.get('message_text')
+        if isinstance(message, str) and message.strip():
+            # メッセージ付きのスタンプは、押すと読み上げるボタンで表示する。
+            rate = CM_SPEECH_SPEEDS[cm_speech_speed()][1]
+            text = html.escape(message).replace('\r\n', '\n').replace('\r', '\n').replace('\n', '&#10;')
+            parts.append(
+                f'<div id="{anchor}" class="cm-support-message" style="--cm-sender-color:{color}">'
+                f'<button type="button" class="cm-support-speak" data-rate="{rate}" '
+                f'aria-label="メッセージをよみあげる" title="{name}">'
+                f'<span class="cm-support-message-art" aria-hidden="true">{art}</span>'
+                f'<span class="cm-support-message-text">{text}</span>'
+                f'<span class="cm-support-speaker" aria-hidden="true">{gold}🔊</span></button>'
+                '<span class="cm-support-speech-status" role="status" hidden></span></div>'
+            )
+        else:
+            parts.append('<details id="'+anchor+'" class="cm-stamp-receipt"><summary style="border-color:'+color+'" aria-label="送信者を確認">'+art+('<span class="cm-stamp-mark">'+gold+'</span>' if gold else '')+'</summary><span class="cm-stamp-sender">'+name+('<br>🥇 金メダル1枚' if gold else '')+'</span></details>')
         if len(parts)>=8:break
     if not parts:return ''
     return '<style>.cm-support-strip{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0}.cm-stamp-receipt{display:inline-block;position:relative;flex:0 0 auto;margin:0!important;padding:0!important;border:0!important}.cm-stamp-receipt summary{display:flex!important;align-items:center;justify-content:center;list-style:none!important;width:40px;height:40px;min-height:40px!important;padding:3px!important;background:#fff;border:1.5px solid;border-radius:10px;cursor:pointer}.cm-stamp-receipt summary::marker{content:""}.cm-stamp-receipt summary::-webkit-details-marker{display:none}.cm-stamp-receipt .cm-stamp-icon{display:block;width:32px;height:32px}.cm-stamp-receipt .cm-stamp-sender{position:absolute;left:0;top:44px;z-index:30;background:#fff;color:#24344e;border:1px solid #c7d4d4;border-radius:8px;padding:5px 8px;font-size:14px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px #0002}.cm-stamp-receipt .cm-stamp-message{display:inline-block;white-space:normal;overflow-wrap:anywhere;min-width:10em;max-width:min(260px,70vw);margin-top:2px}.cm-stamp-receipt .cm-stamp-mark{position:absolute;right:-6px;top:-8px;font-size:13px;line-height:1}.cm-stamp-receipt:not([open])>.cm-stamp-sender{display:none}</style><div class="cm-support-strip">'+''.join(parts)+'</div>'
+
+
+CM_SUPPORT_SPEECH = '''<style>
+.cm-support-message{max-width:100%;min-width:0}
+.cm-support-speak{display:inline-flex;align-items:center;gap:.4rem;max-width:100%;min-height:44px;
+  padding:.3rem .55rem;border:2px solid var(--cm-sender-color);border-radius:14px;
+  background:#fffdf2;color:#233951;text-align:left;font:inherit;font-weight:700;cursor:pointer}
+.cm-support-speak:focus-visible{outline:3px solid #235b8a;outline-offset:2px}
+.cm-support-message-art,.cm-support-speaker{flex:none}
+.cm-support-message-art .cm-stamp-icon{width:28px;height:28px}
+.cm-support-message-text{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.cm-support-speech-status:not([hidden]){display:block;color:#535a6b;font-size:.78rem}
+</style><script>
+(() => {
+  if (window.cmSupportSpeechAttached) return;
+  window.cmSupportSpeechAttached = true;
+  document.addEventListener('click', event => {
+    const button = event.target?.closest?.('.cm-support-speak');
+    if (!button) return;
+    const text = button.querySelector('.cm-support-message-text')?.textContent;
+    const status = button.nextElementSibling;
+    if (!text || !status) return;
+    const feedback = message => { status.textContent = message; status.hidden = !message; };
+    const unavailable = 'この端末では読み上げを再生できません。';
+    const synth = window.speechSynthesis;
+    if (!synth || !window.SpeechSynthesisUtterance) { feedback(unavailable); return; }
+    feedback('');
+    const speech = new SpeechSynthesisUtterance(text);
+    speech.lang = 'ja-JP';
+    speech.rate = Number(button.dataset.rate) || 1;
+    speech.onerror = event => {
+      if (!['canceled', 'interrupted'].includes(event.error)) feedback(unavailable);
+    };
+    try { synth.cancel(); synth.speak(speech); }
+    catch { feedback(unavailable); }
+  });
+})();
+</script>'''
+
 
 def stamp_grid_html(rows: list[dict]) -> str:
     """HTML stamp cards, HTML-escaped because Supabase columns are external data."""
@@ -1076,6 +1128,11 @@ def cm_watch_request(action, **data):
         profile=st.session_state.get('cm_profile');ident=data.get('id')
         if not profile or not isinstance(ident,str):raise RuntimeError('スタンプを確認できません。')
         rows=cm_account_request('PATCH','/rest/v1/cm_watch_encouragements',{'read_at':datetime.now(timezone.utc).isoformat()},params={'profile_id':'eq.'+profile,'id':'eq.'+ident,'read_at':'is.null'},prefer='return=representation')
+        # 金メダルやメッセージ付きのスタンプは、開いたときにポップアップで知らせる。
+        if rows and (rows[0].get('gift_char') or rows[0].get('message_text')):
+            cached=((st.session_state.get('cm_receipt_cache') or {}).get('data') or {}).get('encouragements',[])
+            known=next((r for r in cached if r.get('id')==ident),{})
+            st.session_state['cm_gold_receipt']={'profile':profile,'gift_char':rows[0].get('gift_char'),'message_text':rows[0].get('message_text'),'stamp_key':rows[0].get('stamp_key'),'supporter':known.get('supporter') or {},'id':ident}
         return {'ok':True}
     token=st.session_state.get('cm_account_token')
     if not token:raise RuntimeError('ログインを確認してください。')
@@ -1201,6 +1258,29 @@ def cm_notice_ack(event):
     st.session_state.pop('cm_receipt_jump',None);st.session_state.pop('cm_receipt_cache',None)
     return True
 
+def cm_show_gold_receipt(profile):
+    receipt = st.session_state.pop('cm_gold_receipt', None)
+    if not isinstance(receipt, dict) or receipt.get('profile') != profile:
+        return
+    gift = receipt.get('gift_char')
+
+    @st.dialog('金メダルをかくとく！' if gift else 'おうえんメッセージがとどいたよ')
+    def award():
+        if gift:
+            letter = html.escape(str(gift))
+            st.markdown(f'<div class="cm-stamp gold" aria-label="金メダルスタンプ {letter}"><span class="cm-grade">金メダル</span>'
+                        f'<span class="cm-stamp-char">{letter}</span></div>', unsafe_allow_html=True)
+            st.write('おうえんの金メダルを1まいもらったよ。電車ルーレットでつかえるよ！')
+        if receipt.get('message_text'):
+            row = {'id': receipt['id'], 'target_key': 'receipt', 'stamp_key': receipt.get('stamp_key'),
+                   'supporter': receipt.get('supporter') or {}, 'message_text': receipt['message_text']}
+            st.markdown(cm_support_html([row], 'receipt'), unsafe_allow_html=True)
+            st.caption('ボタンをおすと、メッセージをよみあげるよ。')
+        if st.button('とじる', key='cm_gold_receipt_close'):
+            st.rerun()
+    award()
+
+
 def cm_receipt_jump_ui():
     jump=st.session_state.get('cm_receipt_jump')
     if not jump or jump.get('profile')!=st.session_state.get('cm_profile'):return
@@ -1256,7 +1336,6 @@ def render_receipts():
             with st.container(border=True):
                 st.markdown(cm_receipt_stamp_html(row),unsafe_allow_html=True)
                 if row.get('gift_char'):st.markdown('🥇 **金メダル1枚**がとどいたよ')
-                if row.get('message_text'):st.markdown('<p style="margin:2px 0 6px;font-size:1.05rem;white-space:pre-wrap;overflow-wrap:anywhere">✉ '+html.escape(str(row['message_text']))+'</p>',unsafe_allow_html=True)
                 st.caption(names.get(row.get('target_type'),'応援')+' · '+str(row.get('created_at',''))[:16].replace('T',' '))
                 if not row.get('read_at') and cm_button('みたよ！',key='cm_receipt_stamp_'+row['id']):
                     try:cm_watch_request('child_stamp_read',id=row['id']);st.session_state.pop('cm_receipt_cache',None);st.rerun()
@@ -3068,7 +3147,9 @@ def main() -> None:
     linked = cm_hub_identity()
     if not linked:
         return
+    cm_show_gold_receipt(st.session_state.get("cm_profile"))
     render_navigation()
+    st.html(CM_SUPPORT_SPEECH, unsafe_allow_javascript=True)
     cm_receipt_notice()
     if st.session_state.cm_page == 'inbox':
         render_receipts()
