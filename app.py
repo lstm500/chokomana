@@ -1291,7 +1291,8 @@ def cm_receipt_jump_ui():
     except RuntimeError:st.caption('移動しましたが、既読の保存を確認できません。通知は残しています。')
 
 def cm_receipt_notice():
-    @st.fragment(run_every=20)
+    # おたより確認は1回1〜1.5秒かかるため、20秒→30秒ごとに減らす（操作が待たされる回数を減らす）。
+    @st.fragment(run_every=30)
     def notice():
         try:data=cm_receipts();rows=cm_notice_rows(data)
         except RuntimeError:
@@ -2805,7 +2806,8 @@ def render_home(apps: list[dict]) -> None:
         st.markdown(home_cards_html(apps), unsafe_allow_html=True)
         cm_diag_mark_ready()
     launch_cards()
-    @st.fragment(run_every=30)
+    # 学習タブから戻ったときは tab_visible で即時更新されるため、定期更新は30秒→120秒ごとで足りる。
+    @st.fragment(run_every=120)
     def daily_assignments():
         try:
             event = cm_plan_return_event()
@@ -6984,7 +6986,7 @@ def render_daily_plan(apps, return_event=None):
         cache_key = (profile, day.isoformat(), age, minutes_per_age,
                      tuple(balance.items()), tuple(sorted(ready_sources)), tuple(sorted(excluded)))
         cache_matches = cached is not None and cached['key'] == cache_key
-        if refresh or return_event or not cache_matches or time.time()-cached['at']>=30:
+        if refresh or return_event or not cache_matches or time.time()-cached['at']>=120:
             try:
                 feedback = (st.spinner('達成状況を更新しています…') if refresh or return_event
                             else nullcontext() if cache_matches else st.spinner('今日のリストを読み込んでいます…'))
