@@ -3125,11 +3125,36 @@ def _day_transition() -> None:
         st.rerun()
 
 
+CM_PREVIEW_APP_IDS = ("kotoba", "soroban", "geometry", "english")
+
+
+def _cm_preview_redirect() -> bool:
+    """みまもりの「むずかしい」一覧の「この問題を開く」から来たとき、その教科のアプリの確認モードへ案内する。
+    アプリのURLはこのアプリの設定（Secrets）にあるので、ここを経由する。ログインや記録は行わない。"""
+    import re as _re
+    app_id = str(st.query_params.get("cm_open") or "")
+    preview = str(st.query_params.get("cm_preview") or "").strip().lower()
+    if app_id not in CM_PREVIEW_APP_IDS or not _re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", preview):
+        return False
+    spec = next(a for a in APP_DEFINITIONS if a["id"] == app_id)
+    url = _setting(spec["secret"])
+    st.markdown("### " + html.escape(spec["title"]) + "の問題を開きます")
+    if not _valid_https_url(url):
+        st.error("このアプリのURLが設定されていないため開けません。")
+        return True
+    target = url.split("?", 1)[0].rstrip("/") + "/?" + urlencode({"cm_preview": preview})
+    st.caption("確認モードで開きます。この問題は記録されません。")
+    st.link_button("この問題を開く", target, type="primary", use_container_width=True)
+    return True
+
+
 def main() -> None:
     st.set_page_config(page_title="ちょこまな | まなびのホーム", page_icon="📚",
                        layout="wide", initial_sidebar_state="collapsed")
     st.markdown(STYLES, unsafe_allow_html=True)
     st.markdown(CM_TRAIN_STYLE, unsafe_allow_html=True)
+    if _cm_preview_redirect():
+        return
     st.markdown('<style>.cm-notice-highlight{outline:3px solid #edba4c!important;outline-offset:4px;scroll-margin-top:80px}.st-key-cm_receipt_notice button{color:#c42032!important;font-weight:800!important;border-color:#e7a5ab!important;background:#fff4f4!important}.cm-plan-item .cm-support-strip{gap:4px;margin:4px 0}.cm-plan-item .cm-support{max-width:100%;font-size:11px;padding:3px 5px;overflow-wrap:anywhere}.cm-plan-item .cm-support b{font-size:19px}</style>',unsafe_allow_html=True)
     if "cm_page" not in st.session_state:
         st.session_state.cm_page = "home"
