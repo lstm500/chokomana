@@ -68,7 +68,7 @@ CM_SPEECH_MEDALS = "/rest/v1/chokomana_speech_medals"
 CM_MEDAL_MIMIC_MIN_COUNT = 11
 CM_MEDAL_SPEECH_SPELLINGS = {
     "さん": "三 3 山 酸 産", "ほ": "歩 穂 帆", "きゅう": "九 9 球 級 急",
-    "あん": "案 暗 餡", "い": "胃 井 意 位", "かん": "缶 館 勘 感 漢",
+    "あん": "案 暗 餡", "い": "胃 井 意 位", "かん": "缶 館 勘 感 漢 完",
     "げん": "原 元 玄 源", "じゅく": "塾 熟", "せつ": "説 節 雪",
     "ちゅう": "中 注 宙", "どく": "毒 読 独", "はん": "半 反 判 班",
     "よう": "用 洋 葉 要 様 曜", "るい": "類 累", "ろん": "論",
@@ -569,6 +569,101 @@ def cm_award_speech_medal(profile, target_day):
     return stamp, "きょうの「しゃべるメダル」は かくとくずみ！"
 
 
+# きょうやることを全部終えた日に、1日1枚だけ「完」の金メダルを chokomana_stamps に記録する。
+# 学習アプリのメダルと同じ表に入れるので、スタンプ帳・電車ルーレット・しゃべるメダルでそのまま使える。
+CM_PLAN_COMPLETE_SOURCE = "hub"
+CM_PLAN_COMPLETE_LABEL = "きょうやること ぜんぶ"
+CM_PLAN_COMPLETE_SPEECH = "今日は全部達成です。おめでとうございます。"
+
+
+def cm_award_plan_complete(profile, target_day):
+    """新しく記録できたときだけメダルの行を返す。同じ日の2回目以降は None。"""
+    if profile != st.session_state.get("cm_profile") or now_jst().date() != target_day:
+        return None
+    rows = cm_account_request("POST", "/rest/v1/" + TABLE_NAME, {
+        "profile_id": profile, "source_app": CM_PLAN_COMPLETE_SOURCE,
+        "attempt_id": "daily-plan-complete:" + target_day.isoformat(),
+        "category_key": "daily_plan", "category_label": CM_PLAN_COMPLETE_LABEL,
+        "stamp_char": "完", "reading": "かん", "difficulty": "",
+        "correct_count": 1, "total_count": 1, "grade": "gold",
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+    }, {"on_conflict": "profile_id,source_app,attempt_id"}, "resolution=ignore-duplicates,return=representation")
+    return rows[0] if isinstance(rows, list) and rows else None
+
+
+def cm_check_plan_complete(profile, target_day):
+    key = "cm_plan_complete_checked:" + profile + ":" + target_day.isoformat()
+    if st.session_state.get(key):
+        return
+    try:
+        row = cm_award_plan_complete(profile, target_day)
+    except RuntimeError as exc:
+        # 記録できなかったときは、次にホームを表示したときにもう一度試す。
+        cm_diag_record("operation", "cm_plan_complete_award", status="error", error=exc)
+        return
+    st.session_state[key] = True
+    if row:
+        st.session_state["cm_plan_complete_popup"] = {"profile": profile, "row": row}
+
+
+def cm_plan_complete_speech_html(text, rate):
+    payload = _safe_json({"text": text, "rate": rate})
+    return """<!doctype html><html lang="ja"><head><meta charset="utf-8"><style>
+body{margin:0;font-family:system-ui,'Noto Sans JP',sans-serif;background:transparent}
+button{min-height:44px;padding:8px 16px;border:2px solid #c9952b;border-radius:14px;background:#fff8df;
+ color:#5b3d07;font:inherit;font-weight:800;cursor:pointer}
+button:focus-visible{outline:3px solid #235b8a;outline-offset:2px}
+p{margin:4px 0 0;color:#5b6576;font-size:12px}
+</style></head><body><button id="again" type="button">🔊 もういちど きく</button><p id="status" role="status"></p><script>
+(function(cfg){
+ let w=window;try{if(window.parent&&window.parent.speechSynthesis)w=window.parent}catch(e){w=window}
+ const status=document.getElementById('status');let started=false;
+ function say(manual){
+  const synth=w.speechSynthesis;
+  if(!synth||!w.SpeechSynthesisUtterance){status.textContent='この端末では読み上げを再生できません。';return}
+  const voices=synth.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang||''));
+  const u=new w.SpeechSynthesisUtterance(cfg.text);u.lang='ja-JP';u.rate=cfg.rate||1;
+  const voice=voices.find(v=>/Google.*日本語|Natural|Neural|Premium|Enhanced/i.test(v.name))||voices[0];if(voice)u.voice=voice;
+  u.onstart=()=>{started=true;status.textContent=''};
+  u.onerror=e=>{if(['canceled','interrupted'].includes(e.error))return;
+   status.textContent=manual?'この端末では読み上げを再生できません。':'音が出ないときは「もういちど きく」を押してね。'};
+  try{synth.cancel();synth.speak(u)}catch(e){u.onerror({error:'exception'})}
+ }
+ document.getElementById('again').addEventListener('click',()=>say(true));
+ // ブラウザが自動再生を止めたときは開始しないので、押して聞けるように案内する。
+ setTimeout(()=>say(false),350);
+ setTimeout(()=>{if(!started&&!status.textContent)status.textContent='音が出ないときは「もういちど きく」を押してね。'},3000);
+})(""" + payload + """);
+</script></body></html>"""
+
+
+def cm_show_plan_complete(profile):
+    popup = st.session_state.pop("cm_plan_complete_popup", None)
+    if not isinstance(popup, dict) or popup.get("profile") != profile:
+        return
+
+    @st.dialog("きょうやること ぜんぶクリア！")
+    def award():
+        st.markdown('<div class="cm-stamp gold" aria-label="金メダルスタンプ 完"><span class="cm-grade">金メダル</span>'
+                    '<span class="cm-stamp-char">完</span><span class="cm-stamp-reading">かん</span></div>',
+                    unsafe_allow_html=True)
+        st.markdown('<p style="font-size:1.25rem;font-weight:800;line-height:2.2;margin:.4rem 0">'
+                    '<ruby>今日<rt>きょう</rt></ruby>は<ruby>全部<rt>ぜんぶ</rt></ruby><ruby>達成<rt>たっせい</rt></ruby>です。'
+                    'おめでとうございます！</p>'
+                    '<p style="line-height:2.1;margin:0"><ruby>金<rt>きん</rt></ruby>メダルを1<ruby>枚<rt>まい</rt></ruby>もらったよ。'
+                    '<ruby>電車<rt>でんしゃ</rt></ruby>ルーレットで<ruby>使<rt>つか</rt></ruby>えるよ！</p>',
+                    unsafe_allow_html=True)
+        components.html(cm_plan_complete_speech_html(CM_PLAN_COMPLETE_SPEECH,
+                                                     CM_SPEECH_SPEEDS[cm_speech_speed()][1]), height=76)
+        if st.button("とじる", key="cm_plan_complete_close"):
+            st.rerun()
+    try:
+        award()
+    except st.errors.StreamlitAPIException:
+        # おうえんの金メダルなど、別のポップアップが同時に開いているときは次の表示に回す。
+        st.session_state["cm_plan_complete_popup"] = popup
+
+
 def safe_int(value, fallback: int = 0) -> int:
     try:
         return int(value)
@@ -728,7 +823,8 @@ def stamp_grid_html(rows: list[dict]) -> str:
         category = html.escape(str(row.get("category_label") or "学習"))
         subj = html.escape(SUBJECT_NAMES.get(str(row.get("source_app")), str(row.get("source_app") or "学習")))
         score = f"{safe_int(row.get('correct_count'))} / {safe_int(row.get('total_count'))}"
-        meta = "はつおんの れんしゅう" if row.get("source_app") == "speech" else f"{subj} · {score}問"
+        meta = ("はつおんの れんしゅう" if row.get("source_app") == "speech" else
+                "きょうやること ぜんぶ達成" if row.get("source_app") == CM_PLAN_COMPLETE_SOURCE else f"{subj} · {score}問")
         when = html.escape(jst_time(row.get("finished_at")))
         special='<span class="cm-special-medal" title="ケロリンメダル" aria-label="ケロリンメダル">🐸</span>' if row.get('special_medal_key')=='kerorin' else ''
         cards.append(f'''
@@ -2867,7 +2963,7 @@ def render_stamp_book(rows: list[dict], target_day: date, truncated: bool, *, sp
     with st.expander("くわしい学習の記録"):
         details = [{
             "時刻": jst_time(r.get("finished_at")),
-            "教科": "発話練習" if r.get("source_app") == "speech" else SUBJECT_NAMES.get(str(r.get("source_app")), str(r.get("source_app") or "学習")),
+            "教科": "発話練習" if r.get("source_app") == "speech" else "きょうやること" if r.get("source_app") == CM_PLAN_COMPLETE_SOURCE else SUBJECT_NAMES.get(str(r.get("source_app")), str(r.get("source_app") or "学習")),
             "学習内容": str(r.get("category_label") or "学習"),
             "難易度": str(r.get("difficulty") or "—"),
             "正解数": f"{safe_int(r.get('correct_count'))} / {safe_int(r.get('total_count'))}",
@@ -7060,6 +7156,10 @@ def render_daily_plan(apps, return_event=None):
             st.warning(f'連携が確認できない必須単元が{len(missing_required)}件あります。単元がなくなっていないか確認してください。')
         if visible_items and not pending_count:
             st.success('きょうの課題を ぜんぶクリア！')
+            # 同期できずに前回の表示を使っているときは、メダルを渡さない。
+            if not cached.get('sync_error'):
+                cm_check_plan_complete(profile, day)
+                cm_show_plan_complete(profile)
         if visible_items:
             try:
                 links=cm_plan_launch_links(visible_items,apps)
