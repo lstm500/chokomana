@@ -576,13 +576,19 @@ CM_PLAN_COMPLETE_LABEL = "きょうやること ぜんぶ"
 CM_PLAN_COMPLETE_SPEECH = "今日は全部達成です。おめでとうございます。"
 
 
+def cm_plan_complete_attempt_id(profile, target_day):
+    """同じ子・同じ日なら必ず同じUUIDになる（1日1枚の重複防止をUUIDのまま保つ）。"""
+    from uuid import NAMESPACE_URL, uuid5
+    return str(uuid5(NAMESPACE_URL, "chokomana:daily-plan-complete:" + profile + ":" + target_day.isoformat()))
+
+
 def cm_award_plan_complete(profile, target_day):
     """新しく記録できたときだけメダルの行を返す。同じ日の2回目以降は None。"""
     if profile != st.session_state.get("cm_profile") or now_jst().date() != target_day:
         return None
     rows = cm_account_request("POST", "/rest/v1/" + TABLE_NAME, {
         "profile_id": profile, "source_app": CM_PLAN_COMPLETE_SOURCE,
-        "attempt_id": "daily-plan-complete:" + target_day.isoformat(),
+        "attempt_id": cm_plan_complete_attempt_id(profile, target_day),
         "category_key": "daily_plan", "category_label": CM_PLAN_COMPLETE_LABEL,
         "stamp_char": "完", "reading": "かん", "difficulty": "",
         "correct_count": 1, "total_count": 1, "grade": "gold",
