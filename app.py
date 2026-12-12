@@ -763,20 +763,25 @@ def cm_support_html(rows, key, source=None):
             # メッセージ付きのスタンプは、押すと読み上げるボタンで表示する。
             rate = CM_SPEECH_SPEEDS[cm_speech_speed()][1]
             text = html.escape(message).replace('\r\n', '\n').replace('\r', '\n').replace('\n', '&#10;')
+            # 最初はスタンプの絵だけを出し、押したときだけメッセージ（読み上げボタン）を開く。
+            opened = ' open' if focus and row.get('id') == focus else ''
             parts.append(
-                f'<div id="{anchor}" class="cm-support-message" style="--cm-sender-color:{color}">'
+                f'<details id="{anchor}" class="cm-stamp-receipt cm-stamp-has-message"{opened}>'
+                f'<summary style="border-color:{color}" aria-label="{name}からのメッセージをひらく">{art}'
+                f'<span class="cm-stamp-mark">{gold}✉</span></summary>'
+                f'<div class="cm-support-message" style="--cm-sender-color:{color}">'
                 f'<button type="button" class="cm-support-speak" data-rate="{rate}" '
                 f'aria-label="メッセージをよみあげる" title="{name}">'
                 f'<span class="cm-support-message-art" aria-hidden="true">{art}</span>'
                 f'<span class="cm-support-message-text">{text}</span>'
                 f'<span class="cm-support-speaker" aria-hidden="true">{gold}🔊</span></button>'
-                '<span class="cm-support-speech-status" role="status" hidden></span></div>'
+                '<span class="cm-support-speech-status" role="status" hidden></span></div></details>'
             )
         else:
             parts.append('<details id="'+anchor+'" class="cm-stamp-receipt"><summary style="border-color:'+color+'" aria-label="送信者を確認">'+art+('<span class="cm-stamp-mark">'+gold+'</span>' if gold else '')+'</summary><span class="cm-stamp-sender">'+name+('<br>🥇 金メダル1枚' if gold else '')+'</span></details>')
         if len(parts)>=8:break
     if not parts:return ''
-    return '<style>.cm-support-strip{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0}.cm-stamp-receipt{display:inline-block;position:relative;flex:0 0 auto;margin:0!important;padding:0!important;border:0!important}.cm-stamp-receipt summary{display:flex!important;align-items:center;justify-content:center;list-style:none!important;width:40px;height:40px;min-height:40px!important;padding:3px!important;background:#fff;border:1.5px solid;border-radius:10px;cursor:pointer}.cm-stamp-receipt summary::marker{content:""}.cm-stamp-receipt summary::-webkit-details-marker{display:none}.cm-stamp-receipt .cm-stamp-icon{display:block;width:32px;height:32px}.cm-stamp-receipt .cm-stamp-sender{position:absolute;left:0;top:44px;z-index:30;background:#fff;color:#24344e;border:1px solid #c7d4d4;border-radius:8px;padding:5px 8px;font-size:14px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px #0002}.cm-stamp-receipt .cm-stamp-message{display:inline-block;white-space:normal;overflow-wrap:anywhere;min-width:10em;max-width:min(260px,70vw);margin-top:2px}.cm-stamp-receipt .cm-stamp-mark{position:absolute;right:-6px;top:-8px;font-size:13px;line-height:1}.cm-stamp-receipt:not([open])>.cm-stamp-sender{display:none}</style><div class="cm-support-strip">'+''.join(parts)+'</div>'
+    return '<style>.cm-support-strip{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0}.cm-stamp-receipt{display:inline-block;position:relative;flex:0 0 auto;margin:0!important;padding:0!important;border:0!important}.cm-stamp-receipt summary{display:flex!important;align-items:center;justify-content:center;list-style:none!important;width:40px;height:40px;min-height:40px!important;padding:3px!important;background:#fff;border:1.5px solid;border-radius:10px;cursor:pointer}.cm-stamp-receipt summary::marker{content:""}.cm-stamp-receipt summary::-webkit-details-marker{display:none}.cm-stamp-receipt .cm-stamp-icon{display:block;width:32px;height:32px}.cm-stamp-receipt .cm-stamp-sender{position:absolute;left:0;top:44px;z-index:30;background:#fff;color:#24344e;border:1px solid #c7d4d4;border-radius:8px;padding:5px 8px;font-size:14px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px #0002}.cm-stamp-receipt .cm-stamp-message{display:inline-block;white-space:normal;overflow-wrap:anywhere;min-width:10em;max-width:min(260px,70vw);margin-top:2px}.cm-stamp-receipt .cm-stamp-mark{position:absolute;right:-6px;top:-8px;font-size:13px;line-height:1}.cm-stamp-receipt:not([open])>.cm-stamp-sender{display:none}.cm-stamp-has-message[open]{flex:1 1 100%;width:100%}.cm-stamp-has-message>.cm-support-message{margin-top:5px}.cm-stamp-has-message .cm-support-message-art{display:none}.cm-stamp-has-message .cm-support-speak{display:flex;flex-wrap:wrap;justify-content:flex-end;width:100%;box-sizing:border-box}.cm-stamp-has-message .cm-support-message-text{order:-1;flex:1 1 100%}.cm-stamp-has-message>summary{position:relative;width:40px}.cm-stamp-has-message .cm-stamp-mark{right:-8px;white-space:nowrap}</style><div class="cm-support-strip">'+''.join(parts)+'</div>'
 
 
 CM_SUPPORT_SPEECH = '''<style>
