@@ -788,6 +788,10 @@ CM_SUPPORT_SPEECH = '''<style>
 .cm-support-message-art,.cm-support-speaker{flex:none}
 .cm-support-message-art .cm-stamp-icon{width:28px;height:28px}
 .cm-support-message-text{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+/* メダル一覧の狭い列では、絵と🥇🔊を上の段、メッセージを下の段に横書きで出す（1文字ずつの縦並びを防ぐ） */
+.cm-stamp-item .cm-support-message{flex:1 1 100%;width:100%}
+.cm-stamp-item .cm-support-speak{display:flex;flex-wrap:wrap;justify-content:space-between;width:100%;box-sizing:border-box}
+.cm-stamp-item .cm-support-message-text{order:2;flex:1 1 100%}
 .cm-support-speech-status:not([hidden]){display:block;color:#535a6b;font-size:.78rem}
 </style><script>
 (() => {
@@ -5306,7 +5310,9 @@ def cm_reconcile_plan(items, events, stamps, profile, day, generated_at):
             if assigned and assigned!=item['plan_item_id']:continue
             if (item['source_app'],item['menu_id'])!=(key[0],p.get('menu_id')):continue
             if not assigned and item.get('credit_from') and item['content_version']!=start.get('content_version'):continue
-            if end['payload'].get('answered_count')!=p.get('planned_question_count'):continue
+            answered,planned=end['payload'].get('answered_count'),p.get('planned_question_count')
+            # 予定の問題数以上に答えて完了した回（ずけいで1問多く出た回など）も達成に数える。
+            if answered!=planned and not (type(answered) is int and type(planned) is int and answered>planned):continue
             cutoff=cm_plan_date(item.get('credit_from') or item.get('assigned_at',generated_at))
             if when.astimezone(TOKYO).date()!=day or (not assigned and cutoff and when<cutoff):continue
             if len(item['completed_attempts'])>=item['repetitions'] or key in used:continue
