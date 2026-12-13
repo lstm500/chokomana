@@ -3522,19 +3522,29 @@ def render_sleep_unlocked_notice(profile) -> None:
 
 
 def render_sleep_mode() -> None:
+    # 文の途中や「す。」「い。」だけが次の行に残らないよう、1文ずつ段落にし、
+    # 文節ごとに改行しないかたまり（inline-block）にして、文節の切れ目だけで折り返す。
+    def line(*phrases):
+        return ('<p style="margin:0 0 10px;line-height:2.05">'
+                + " ".join(f'<span style="display:inline-block;white-space:nowrap">{p}</span>' for p in phrases)
+                + '</p>')
     st.markdown(
-        '<div style="margin:18px 0;padding:32px 20px;border-radius:24px;background:#1f2f4d;color:#f3f1e4;text-align:center">'
-        '<div style="font-size:64px;line-height:1.2" aria-hidden="true">🌙</div>'
-        '<p style="font-size:clamp(22px,6vw,30px);font-weight:850;line-height:2.1;margin:10px 0 4px;color:#fff6cf">'
-        'お<ruby>休<rt>やす</rt></ruby>みの <ruby>時間<rt>じかん</rt></ruby>だよ</p>'
-        '<p style="font-size:clamp(16px,4.4vw,19px);font-weight:700;line-height:2.3;margin:0;color:#f3f1e4">'
-        '<ruby>夜<rt>よる</rt></ruby>8<ruby>時<rt>じ</rt></ruby>から <ruby>朝<rt>あさ</rt></ruby>6<ruby>時<rt>じ</rt></ruby>までは '
-        'お<ruby>休<rt>やす</rt></ruby>みモードです。<br>'
-        'ぐっすり <ruby>寝<rt>ね</rt></ruby>ると、<ruby>体<rt>からだ</rt></ruby>も <ruby>頭<rt>あたま</rt></ruby>も '
-        '<ruby>元気<rt>げんき</rt></ruby>になるよ。<br>'
-        '<ruby>朝<rt>あさ</rt></ruby>6<ruby>時<rt>じ</rt></ruby>から また <ruby>使<rt>つか</rt></ruby>えるよ。'
-        'おやすみなさい。</p></div>', unsafe_allow_html=True)
-
+        '<div style="margin:18px 0;padding:28px 16px;border-radius:24px;background:#1f2f4d;color:#f3f1e4;'
+        'text-align:center;word-break:keep-all;overflow-wrap:normal">'
+        '<div style="font-size:60px;line-height:1.2" aria-hidden="true">🌙</div>'
+        '<p style="font-size:clamp(22px,6vw,30px);font-weight:850;line-height:2.1;margin:8px 0 12px;color:#fff6cf">'
+        '<span style="display:inline-block;white-space:nowrap">お<ruby>休<rt>やす</rt></ruby>みの</span> '
+        '<span style="display:inline-block;white-space:nowrap"><ruby>時間<rt>じかん</rt></ruby>だよ</span></p>'
+        '<div style="font-size:clamp(16px,4.4vw,19px);font-weight:700;color:#f3f1e4">'
+        + line('<ruby>夜<rt>よる</rt></ruby>8<ruby>時<rt>じ</rt></ruby>から',
+               '<ruby>朝<rt>あさ</rt></ruby>6<ruby>時<rt>じ</rt></ruby>までは',
+               'お<ruby>休<rt>やす</rt></ruby>みモードです。')
+        + line('ぐっすり', '<ruby>寝<rt>ね</rt></ruby>ると、', '<ruby>体<rt>からだ</rt></ruby>も',
+               '<ruby>頭<rt>あたま</rt></ruby>も', '<ruby>元気<rt>げんき</rt></ruby>になるよ。')
+        + line('<ruby>朝<rt>あさ</rt></ruby>6<ruby>時<rt>じ</rt></ruby>から', 'また',
+               '<ruby>使<rt>つか</rt></ruby>えるよ。')
+        + line('おやすみなさい。')
+        + '</div></div>', unsafe_allow_html=True)
 
 CM_PREVIEW_APP_IDS = ("kotoba", "soroban", "geometry", "english")
 
