@@ -670,7 +670,7 @@ def cm_show_plan_complete(profile):
         st.session_state["cm_plan_complete_popup"] = popup
 
 
-# ログインボーナス：6:00〜17:59のログインで「朝」、18:00〜19:59のログインで「夕方」のメダルを1日1枚ずつ記録する。
+# ログインボーナス：6:00〜12:59のログインで「朝」、13:00〜19:59のログインで「夕方」のメダルを1日1枚ずつ記録する。
 # 20:00〜翌6:00はお休みモードなので対象外。
 # 朝・夕方はそれぞれ別に連続日数を数える。7日連続ごとに金、その週（月〜金）の平日5日を全部ログインした日は銀。
 # 金と銀が同じ日に重なったときは両方を記録する。どちらでもない日は白。
@@ -684,7 +684,7 @@ CM_LOGIN_STREAK_GOLD = 7
 def cm_login_slot(now):
     if cm_is_sleep_time(now):
         return None
-    if now.hour >= 18:
+    if now.hour >= 13:
         return "evening"
     if now.hour >= 6:
         return "morning"
