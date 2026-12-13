@@ -3427,7 +3427,7 @@ def _day_transition() -> None:
     """Refresh a long-open tab after Japan's midnight (fragment when available)."""
     now = now_jst()
     day = now.date()
-    sleeping = cm_is_sleep_time(now)
+    sleeping = cm_sleep_active(now)
     if st.session_state.cm_jst_day != day:
         st.session_state.cm_jst_day = day
         st.session_state.cm_sleeping = sleeping
@@ -3446,6 +3446,79 @@ CM_SLEEP_END_HOUR = 6
 
 def cm_is_sleep_time(now):
     return now.hour >= CM_SLEEP_START_HOUR or now.hour < CM_SLEEP_END_HOUR
+
+
+CM_SLEEP_UNLOCK_SECONDS = 600  # 管理アプリ（みまもり）のPIN解除と同じ10分間
+
+
+def cm_sleep_unlocked_until(profile):
+    unlock = st.session_state.get("cm_sleep_unlock")
+    if not isinstance(unlock, dict) or unlock.get("profile") != profile or not profile:
+        return None
+    until = unlock.get("until")
+    return until if isinstance(until, datetime) and until > datetime.now(timezone.utc) else None
+
+
+def cm_sleep_active(now):
+    return cm_is_sleep_time(now) and not cm_sleep_unlocked_until(st.session_state.get("cm_profile"))
+
+
+def cm_verify_watch_pin(profile, pin):
+    """みまもりの管理用PIN（cm_watch_pins）と同じPINで確認する。試行回数の制限もみまもりと共通。"""
+    import hashlib
+    import hmac
+    import re as _re
+    if not isinstance(pin, str) or not _re.fullmatch(r"\d{6}", pin):
+        raise ValueError("PINは数字6桁で入力してください。")
+    bucket = hashlib.sha256(("watch:pin:" + profile).encode()).hexdigest()
+    allowed = cm_account_request("POST", "/rpc/chokomana_account_gate", {"bucket_key": bucket}, timeout=15)
+    if allowed is not True:
+        raise ValueError("操作が続いたため、10分ほど待ってからお試しください。")
+    rows = cm_account_request("GET", "/rest/v1/cm_watch_pins", params={
+        "profile_id": "eq." + profile, "select": "hash", "limit": "1"}) or []
+    stored = str(rows[0].get("hash") or "") if rows else ""
+    salt, _, expected = stored.partition(":")
+    if not salt or not expected:
+        raise ValueError("管理用PINが未設定です。みまもりで設定してください。")
+    actual = hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 210000, 32).hex()
+    if not hmac.compare_digest(actual, expected):
+        raise ValueError("PINが違います。")
+
+
+def render_sleep_unlock(profile) -> None:
+    with st.expander("保護者の方へ（お休みモードの解除）"):
+        st.caption("みまもりの管理用PIN（数字6桁）を入力すると、10分間だけ使えるようになります。")
+        with st.form("cm_sleep_unlock_form", clear_on_submit=True):
+            pin = st.text_input("管理用PIN", type="password", max_chars=6, key="cm_sleep_unlock_pin")
+            submitted = st.form_submit_button("PINで解除")
+        if submitted:
+            try:
+                cm_verify_watch_pin(profile, pin.strip())
+            except ValueError as exc:
+                st.error(str(exc))
+                return
+            except RuntimeError as exc:
+                cm_diag_record("operation", "cm_sleep_unlock", status="error", error=exc)
+                st.error("PINを確認できませんでした。通信状態を確認してください。")
+                return
+            st.session_state["cm_sleep_unlock"] = {
+                "profile": profile,
+                "until": datetime.now(timezone.utc) + timedelta(seconds=CM_SLEEP_UNLOCK_SECONDS)}
+            st.session_state.cm_sleeping = False
+            st.rerun()
+
+
+def render_sleep_unlocked_notice(profile) -> None:
+    until = cm_sleep_unlocked_until(profile)
+    if not until:
+        return
+    with st.container(border=True, key="cm_sleep_unlocked"):
+        st.markdown(f"🌙 **お休みモードを解除中**（{until.astimezone(TOKYO).strftime('%H:%M')}まで）"
+                    "　時間になると、お休みモードに戻ります。")
+        if st.button("お休みモードに戻す", key="cm_sleep_relock"):
+            st.session_state.pop("cm_sleep_unlock", None)
+            st.session_state.cm_sleeping = True
+            st.rerun()
 
 
 def render_sleep_mode() -> None:
@@ -3509,14 +3582,18 @@ def main() -> None:
         midnight_check()
 
     render_header()
-    if cm_is_sleep_time(now_jst()):
-        st.session_state.cm_sleeping = True
-        render_sleep_mode()
-        return
-    st.session_state.cm_sleeping = False
     linked = cm_hub_identity()
     if not linked:
         return
+    sleep_profile = st.session_state.get("cm_profile")
+    if cm_sleep_active(now_jst()):
+        st.session_state.cm_sleeping = True
+        render_sleep_mode()
+        render_sleep_unlock(sleep_profile)
+        return
+    st.session_state.cm_sleeping = False
+    if cm_is_sleep_time(now_jst()):
+        render_sleep_unlocked_notice(sleep_profile)
     cm_show_gold_receipt(st.session_state.get("cm_profile"))
     cm_check_login_bonus(st.session_state.get("cm_profile"))
     cm_show_login_bonus(st.session_state.get("cm_profile"))
