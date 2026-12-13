@@ -2296,8 +2296,15 @@ CM_TRAIN_STYLE = """<style>
   display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;align-items:start
 }
 .cm-train-card{display:grid;justify-items:center;gap:3px;width:100%;padding:8px;
-  border:1px solid #aac5d5;border-radius:12px;background:#eef5f8;color:#17344f;
+  border:1px solid var(--cm-train-card-border,#aac5d5);border-radius:12px;
+  background:var(--cm-train-card-background,#eef5f8);color:#17344f;
+  box-shadow:var(--cm-train-card-shadow,none);
   text-align:center;line-height:1.3;min-width:0;font:inherit;cursor:pointer}
+.stApp:has(.cm-train-prize[open]) .cm-train-card-pending{
+  background:var(--cm-train-card-background-before,#eef5f8);
+  border-color:var(--cm-train-card-border-before,#aac5d5);
+  box-shadow:var(--cm-train-card-shadow-before,none)
+}
 .cm-train-card-art{display:block;width:min(90%,122px);aspect-ratio:1;object-fit:contain}
 .cm-train-card strong{font-size:.9rem}
 .cm-train-card-summary{display:flex;align-items:center;justify-content:center;gap:.35rem;color:#284e69;font-size:.82rem}
@@ -2462,6 +2469,30 @@ def cm_train_recent_new(overview, *, now=None):
     return recent
 
 
+CM_TRAIN_DUPLICATE_COLORS = (
+    "#fff0ae", "#ffe0a1", "#ffd0ab", "#ffbfae", "#f5bad0",
+    "#e6bce4", "#d8bdec", "#cbb1eb", "#ffe19a",
+)
+
+
+def cm_train_card_highlight(owned, *, before=False):
+    if owned < 2:
+        return ""
+    level = min(owned, 10)
+    color = CM_TRAIN_DUPLICATE_COLORS[level - 2]
+    suffix = "-before" if before else ""
+    style = (
+        f"--cm-train-card-background{suffix}:"
+        f"radial-gradient(ellipse at 50% 42%,#ffffffc7,transparent 72%) {color};"
+    )
+    if level == 10:
+        style += (
+            f"--cm-train-card-border{suffix}:#c18b2e;"
+            f"--cm-train-card-shadow{suffix}:inset 0 0 0 2px #c18b2e;"
+        )
+    return style
+
+
 def cm_train_collection(collection, pending_prize=None, *, recent_new=None):
     recent_new = recent_new or {}
     cards = []
@@ -2474,7 +2505,10 @@ def cm_train_collection(collection, pending_prize=None, *, recent_new=None):
         already_owned = already_owned or not pending or owned > 1
         state = " cm-train-card-new" if pending and owned == 1 else ""
         count = f"{owned}まい"
+        highlight = cm_train_card_highlight(owned)
         if pending and owned > 1:
+            state = " cm-train-card-pending"
+            highlight += cm_train_card_highlight(owned - 1, before=True)
             count = (f'<span class="cm-train-count-before">{owned - 1}まい</span>'
                      f'<span class="cm-train-count-after">{owned}まい</span>')
         destination, feature = CM_TRAIN_DETAILS[train]
@@ -2483,8 +2517,9 @@ def cm_train_collection(collection, pending_prize=None, *, recent_new=None):
         if train in recent_new:
             expires = html.escape(recent_new[train][1], quote=True)
             badge = f'<span class="cm-train-new-badge" data-new-until="{expires}">NEW</span>'
+        styling = f' style="{highlight}"' if highlight else ""
         cards.append(
-            f'<button type="button" class="cm-train-card{state}" aria-haspopup="dialog" '
+            f'<button type="button" class="cm-train-card{state}"{styling} aria-haspopup="dialog" '
             f'aria-controls="cm-train-detail" data-line="{html.escape(line, quote=True)}" '
             f'data-series="{html.escape(series, quote=True)}" data-destination="{html.escape(destination, quote=True)}" '
             f'data-feature="{html.escape(feature, quote=True)}">'
