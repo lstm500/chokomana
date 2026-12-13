@@ -670,6 +670,163 @@ def cm_show_plan_complete(profile):
         st.session_state["cm_plan_complete_popup"] = popup
 
 
+# ログインボーナス：6:00〜17:59のログインで「朝」、18:00〜23:59のログインで「夕方」のメダルを1日1枚ずつ記録する。
+# 朝・夕方はそれぞれ別に連続日数を数える。7日連続ごとに金、その週（月〜金）の平日5日を全部ログインした日は銀。
+# 金と銀が同じ日に重なったときは両方を記録する。どちらでもない日は白。
+CM_LOGIN_SLOTS = {
+    "morning": {"char": "朝", "reading": "あさ", "label": "朝のログインボーナス", "ruby": "<ruby>朝<rt>あさ</rt></ruby>"},
+    "evening": {"char": "夕", "reading": "ゆう", "label": "夕方のログインボーナス", "ruby": "<ruby>夕方<rt>ゆうがた</rt></ruby>"},
+}
+CM_LOGIN_STREAK_GOLD = 7
+
+
+def cm_login_slot(now):
+    if now.hour >= 18:
+        return "evening"
+    if now.hour >= 6:
+        return "morning"
+    return None
+
+
+def cm_is_login_bonus(row):
+    return (row.get("source_app") == CM_PLAN_COMPLETE_SOURCE
+            and str(row.get("category_key") or "").startswith("login_"))
+
+
+def cm_login_attempt_id(profile, target_day, slot, kind="base"):
+    """同じ子・同じ日・同じ朝夕なら同じUUIDになり、二重付与されない。"""
+    from uuid import NAMESPACE_URL, uuid5
+    return str(uuid5(NAMESPACE_URL, "chokomana:login-bonus:" + profile + ":" + target_day.isoformat()
+                     + ":" + slot + ":" + kind))
+
+
+def cm_login_days(profile, slot):
+    rows = cm_account_request("GET", "/rest/v1/" + TABLE_NAME, params={
+        "profile_id": "eq." + profile, "source_app": "eq." + CM_PLAN_COMPLETE_SOURCE,
+        "category_key": "eq.login_" + slot, "select": "finished_at",
+        "order": "finished_at.desc", "limit": "1000"}) or []
+    days = set()
+    for row in rows:
+        try:
+            value = datetime.fromisoformat(str(row.get("finished_at")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        days.add(value.astimezone(TOKYO).date())
+    return days
+
+
+def cm_login_bonus_grades(days, target_day):
+    """今日を含めた連続日数と、今日もらえるメダルの種類を返す。"""
+    days = set(days) | {target_day}
+    streak = 0
+    while target_day - timedelta(days=streak) in days:
+        streak += 1
+    grades = []
+    if streak % CM_LOGIN_STREAK_GOLD == 0:
+        grades.append("gold")
+    monday = target_day - timedelta(days=target_day.weekday())
+    if target_day.weekday() == 4 and all(monday + timedelta(days=i) in days for i in range(5)):
+        grades.append("silver")
+    return grades or ["white"], streak
+
+
+def cm_award_login_bonus(profile, target_day, slot):
+    """新しく記録できたときだけ (メダルの行, 連続日数) を返す。同じ日・同じ朝夕の2回目以降は None。"""
+    now = now_jst()
+    if profile != st.session_state.get("cm_profile") or now.date() != target_day or cm_login_slot(now) != slot:
+        return None
+    grades, streak = cm_login_bonus_grades(cm_login_days(profile, slot), target_day)
+    info = CM_LOGIN_SLOTS[slot]
+    awarded = []
+    for index, grade in enumerate(grades):
+        rows = cm_account_request("POST", "/rest/v1/" + TABLE_NAME, {
+            "profile_id": profile, "source_app": CM_PLAN_COMPLETE_SOURCE,
+            "attempt_id": cm_login_attempt_id(profile, target_day, slot, "base" if index == 0 else grade),
+            "category_key": "login_" + slot, "category_label": info["label"],
+            "stamp_char": info["char"], "reading": info["reading"], "difficulty": "",
+            "correct_count": 1, "total_count": 1, "grade": grade,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+        }, {"on_conflict": "profile_id,source_app,attempt_id"}, "resolution=ignore-duplicates,return=representation")
+        if not (isinstance(rows, list) and rows):
+            if index == 0:
+                return None
+            continue
+        awarded.append(rows[0])
+    return awarded, streak
+
+
+def cm_check_login_bonus(profile):
+    now = now_jst()
+    slot = cm_login_slot(now)
+    if not profile or not slot:
+        return
+    key = "cm_login_bonus_checked:" + profile + ":" + now.date().isoformat() + ":" + slot
+    if st.session_state.get(key):
+        return
+    try:
+        result = cm_award_login_bonus(profile, now.date(), slot)
+    except RuntimeError as exc:
+        # 記録できなかったときは、次に画面を表示したときにもう一度試す。
+        cm_diag_record("operation", "cm_login_bonus_award", status="error", error=exc)
+        return
+    st.session_state[key] = True
+    if result:
+        rows, streak = result
+        st.session_state["cm_login_bonus_popup"] = {"profile": profile, "slot": slot, "rows": rows, "streak": streak}
+
+
+def cm_show_login_bonus(profile):
+    popup = st.session_state.pop("cm_login_bonus_popup", None)
+    if not isinstance(popup, dict) or popup.get("profile") != profile:
+        return
+    info = CM_LOGIN_SLOTS.get(popup.get("slot"))
+    rows = popup.get("rows") or []
+    if not info or not rows:
+        return
+    streak = safe_int(popup.get("streak"), 1)
+    names = {"gold": ("金", "きん"), "silver": ("銀", "ぎん"), "white": ("白", "しろ")}
+    grades = [normalize_grade(row.get("grade")) for row in rows]
+
+    @st.dialog("ログインボーナス！")
+    def award():
+        medals = "".join(
+            f'<div class="cm-stamp {grade}" style="margin:0" aria-label="{GRADE_NAMES[grade]}メダルスタンプ {info["char"]}">'
+            f'<span class="cm-grade">{GRADE_NAMES[grade]}メダル</span><span class="cm-stamp-char">{info["char"]}</span>'
+            f'<span class="cm-stamp-reading">{info["reading"]}</span></div>' for grade in grades)
+        lines = []
+        if "gold" in grades:
+            lines.append(f'{info["ruby"]}の ログインが {streak}<ruby>日<rt>にち</rt></ruby> <ruby>連続<rt>れんぞく</rt></ruby>！')
+        if "silver" in grades:
+            lines.append(f'<ruby>今週<rt>こんしゅう</rt></ruby>は <ruby>平日<rt>へいじつ</rt></ruby>5<ruby>日<rt>にち</rt></ruby> '
+                         f'<ruby>全部<rt>ぜんぶ</rt></ruby> {info["ruby"]}に ログインできたね！')
+        if not lines:
+            lines.append(f'{info["ruby"]}の ログインボーナスだよ。')
+        got = "と".join(f'<ruby>{names[g][0]}<rt>{names[g][1]}</rt></ruby>メダル' for g in grades)
+        lines.append(f'{got}を {len(grades)}<ruby>枚<rt>まい</rt></ruby>もらったよ。'
+                     '<ruby>電車<rt>でんしゃ</rt></ruby>ルーレットで<ruby>使<rt>つか</rt></ruby>えるよ！')
+        lines.append(f'{info["ruby"]}の <ruby>連続<rt>れんぞく</rt></ruby>ログイン：{streak}<ruby>日<rt>にち</rt></ruby>'
+                     f'（あと{CM_LOGIN_STREAK_GOLD - streak % CM_LOGIN_STREAK_GOLD}<ruby>日<rt>にち</rt></ruby>で'
+                     '<ruby>金<rt>きん</rt></ruby>メダル）')
+        st.markdown(f'<div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">{medals}</div>',
+                    unsafe_allow_html=True)
+        st.markdown('<p style="font-size:1.1rem;font-weight:800;line-height:2.2;margin:.4rem 0">'
+                    + '<br>'.join(lines) + '</p>', unsafe_allow_html=True)
+        slot_word = "朝" if popup.get("slot") == "morning" else "夕方"
+        speech = (f"{slot_word}のログインボーナスです。"
+                  + "と".join(names[g][0] + "メダル" for g in grades) + "をもらったよ。"
+                  + f"{slot_word}は{streak}日連続です。")
+        components.html(cm_plan_complete_speech_html(speech, CM_SPEECH_SPEEDS[cm_speech_speed()][1]), height=76)
+        if st.button("とじる", key="cm_login_bonus_close"):
+            st.rerun()
+    try:
+        award()
+    except st.errors.StreamlitAPIException:
+        # 別のポップアップが同時に開いているときは次の表示に回す。
+        st.session_state["cm_login_bonus_popup"] = popup
+
+
 def safe_int(value, fallback: int = 0) -> int:
     try:
         return int(value)
@@ -839,6 +996,7 @@ def stamp_grid_html(rows: list[dict]) -> str:
         subj = html.escape(SUBJECT_NAMES.get(str(row.get("source_app")), str(row.get("source_app") or "学習")))
         score = f"{safe_int(row.get('correct_count'))} / {safe_int(row.get('total_count'))}"
         meta = ("はつおんの れんしゅう" if row.get("source_app") == "speech" else
+                "ログインボーナス" if cm_is_login_bonus(row) else
                 "きょうやること ぜんぶ達成" if row.get("source_app") == CM_PLAN_COMPLETE_SOURCE else f"{subj} · {score}問")
         when = html.escape(jst_time(row.get("finished_at")))
         special='<span class="cm-special-medal" title="ケロリンメダル" aria-label="ケロリンメダル">🐸</span>' if row.get('special_medal_key')=='kerorin' else ''
@@ -3013,7 +3171,7 @@ def render_stamp_book(rows: list[dict], target_day: date, truncated: bool, *, sp
     with st.expander("くわしい学習の記録"):
         details = [{
             "時刻": jst_time(r.get("finished_at")),
-            "教科": "発話練習" if r.get("source_app") == "speech" else "きょうやること" if r.get("source_app") == CM_PLAN_COMPLETE_SOURCE else SUBJECT_NAMES.get(str(r.get("source_app")), str(r.get("source_app") or "学習")),
+            "教科": "発話練習" if r.get("source_app") == "speech" else "ログインボーナス" if cm_is_login_bonus(r) else "きょうやること" if r.get("source_app") == CM_PLAN_COMPLETE_SOURCE else SUBJECT_NAMES.get(str(r.get("source_app")), str(r.get("source_app") or "学習")),
             "学習内容": str(r.get("category_label") or "学習"),
             "難易度": str(r.get("difficulty") or "—"),
             "正解数": f"{safe_int(r.get('correct_count'))} / {safe_int(r.get('total_count'))}",
@@ -3321,6 +3479,8 @@ def main() -> None:
     if not linked:
         return
     cm_show_gold_receipt(st.session_state.get("cm_profile"))
+    cm_check_login_bonus(st.session_state.get("cm_profile"))
+    cm_show_login_bonus(st.session_state.get("cm_profile"))
     render_navigation()
     st.html(CM_SUPPORT_SPEECH, unsafe_allow_javascript=True)
     cm_receipt_notice()
