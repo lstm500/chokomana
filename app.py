@@ -670,7 +670,8 @@ def cm_show_plan_complete(profile):
         st.session_state["cm_plan_complete_popup"] = popup
 
 
-# ログインボーナス：6:00〜17:59のログインで「朝」、18:00〜23:59のログインで「夕方」のメダルを1日1枚ずつ記録する。
+# ログインボーナス：6:00〜17:59のログインで「朝」、18:00〜19:59のログインで「夕方」のメダルを1日1枚ずつ記録する。
+# 20:00〜翌6:00はお休みモードなので対象外。
 # 朝・夕方はそれぞれ別に連続日数を数える。7日連続ごとに金、その週（月〜金）の平日5日を全部ログインした日は銀。
 # 金と銀が同じ日に重なったときは両方を記録する。どちらでもない日は白。
 CM_LOGIN_SLOTS = {
@@ -681,6 +682,8 @@ CM_LOGIN_STREAK_GOLD = 7
 
 
 def cm_login_slot(now):
+    if cm_is_sleep_time(now):
+        return None
     if now.hour >= 18:
         return "evening"
     if now.hour >= 6:
@@ -3422,11 +3425,42 @@ def render_history(url: str, key: str, profile: str, missing: list[str]) -> None
 
 def _day_transition() -> None:
     """Refresh a long-open tab after Japan's midnight (fragment when available)."""
-    day = now_jst().date()
+    now = now_jst()
+    day = now.date()
+    sleeping = cm_is_sleep_time(now)
     if st.session_state.cm_jst_day != day:
         st.session_state.cm_jst_day = day
+        st.session_state.cm_sleeping = sleeping
         _invalidate_today()
         st.rerun()
+    # 開いたまま20:00や6:00をまたいだときも、お休みモードの切り替えを画面に反映する。
+    if st.session_state.get("cm_sleeping", sleeping) != sleeping:
+        st.session_state.cm_sleeping = sleeping
+        st.rerun()
+
+
+# お休みモード：20:00〜翌6:00は集約アプリを使えないようにし、眠ることをすすめる画面だけを出す。
+CM_SLEEP_START_HOUR = 20
+CM_SLEEP_END_HOUR = 6
+
+
+def cm_is_sleep_time(now):
+    return now.hour >= CM_SLEEP_START_HOUR or now.hour < CM_SLEEP_END_HOUR
+
+
+def render_sleep_mode() -> None:
+    st.markdown(
+        '<div style="margin:18px 0;padding:32px 20px;border-radius:24px;background:#1f2f4d;color:#f3f1e4;text-align:center">'
+        '<div style="font-size:64px;line-height:1.2" aria-hidden="true">🌙</div>'
+        '<p style="font-size:clamp(22px,6vw,30px);font-weight:850;line-height:2.1;margin:10px 0 4px;color:#fff6cf">'
+        'お<ruby>休<rt>やす</rt></ruby>みの <ruby>時間<rt>じかん</rt></ruby>だよ</p>'
+        '<p style="font-size:clamp(16px,4.4vw,19px);font-weight:700;line-height:2.3;margin:0;color:#f3f1e4">'
+        '<ruby>夜<rt>よる</rt></ruby>8<ruby>時<rt>じ</rt></ruby>から <ruby>朝<rt>あさ</rt></ruby>6<ruby>時<rt>じ</rt></ruby>までは '
+        'お<ruby>休<rt>やす</rt></ruby>みモードです。<br>'
+        'ぐっすり <ruby>寝<rt>ね</rt></ruby>ると、<ruby>体<rt>からだ</rt></ruby>も <ruby>頭<rt>あたま</rt></ruby>も '
+        '<ruby>元気<rt>げんき</rt></ruby>になるよ。<br>'
+        '<ruby>朝<rt>あさ</rt></ruby>6<ruby>時<rt>じ</rt></ruby>から また <ruby>使<rt>つか</rt></ruby>えるよ。'
+        'おやすみなさい。</p></div>', unsafe_allow_html=True)
 
 
 CM_PREVIEW_APP_IDS = ("kotoba", "soroban", "geometry", "english")
@@ -3475,6 +3509,11 @@ def main() -> None:
         midnight_check()
 
     render_header()
+    if cm_is_sleep_time(now_jst()):
+        st.session_state.cm_sleeping = True
+        render_sleep_mode()
+        return
+    st.session_state.cm_sleeping = False
     linked = cm_hub_identity()
     if not linked:
         return
