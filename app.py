@@ -4643,7 +4643,12 @@ CM_MINUTES_PER_AGE_OPTIONS = tuple(round(i / 10, 1) for i in range(10, 301))
 
 def cm_minutes_factor(value):
     """掛け目を小数点1桁の数にそろえる。範囲外・不正な値は None。"""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, str):  # DBの数値型が文字列で返っても読めるようにする
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
         return None
     value = round(float(value), 1)
     return value if 1 <= value <= 30 else None
