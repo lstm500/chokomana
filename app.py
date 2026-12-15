@@ -4637,7 +4637,22 @@ def cm_plan_rows(table, params):
 
 
 CM_DEFAULT_MINUTES_PER_AGE = 10
-CM_MINUTES_PER_AGE_OPTIONS = tuple(range(1, 31))
+# 掛け目（1歳あたりの分）は 1.0〜30.0 を小数点1桁で設定できる。
+CM_MINUTES_PER_AGE_OPTIONS = tuple(round(i / 10, 1) for i in range(10, 301))
+
+
+def cm_minutes_factor(value):
+    """掛け目を小数点1桁の数にそろえる。範囲外・不正な値は None。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = round(float(value), 1)
+    return value if 1 <= value <= 30 else None
+
+
+def cm_fmt_num(value):
+    """10.0 は「10」、7.5 は「7.5」と表示する（小数点1桁まで）。"""
+    value = round(float(value), 1)
+    return str(int(value)) if value.is_integer() else f'{value:.1f}'
 CM_AGE_OPTIONS = tuple(range(1, 19))
 
 
@@ -4661,9 +4676,7 @@ def cm_plan_time_settings(*, refresh=False):
     if not isinstance(rows, list):
         raise RuntimeError('invalid settings response')
     age = rows[0]['age'] if rows else None
-    minutes = (rows[0].get('minutes_per_year') if rows else None) or CM_DEFAULT_MINUTES_PER_AGE
-    if type(minutes) is not int or not 1 <= minutes <= 30:
-        minutes = CM_DEFAULT_MINUTES_PER_AGE
+    minutes = cm_minutes_factor(rows[0].get('minutes_per_year') if rows else None) or float(CM_DEFAULT_MINUTES_PER_AGE)
     cache = {'profile': profile, 'age': age, 'minutes': minutes, 'can_save_minutes': can_save_minutes,
              'at': time.time(), 'day': now_jst().date().isoformat()}
     st.session_state['cm_plan_settings'] = cache
@@ -4677,12 +4690,14 @@ def cm_plan_settings(*, refresh=False):
 def cm_save_plan_age(age, minutes=None):
     if isinstance(age, bool) or not isinstance(age, int) or not 1 <= age <= 100:
         raise ValueError('年齢は1〜100歳で入力してください。')
-    if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= 30):
-        raise ValueError('掛け目は1〜30分で選んでください。')
+    if minutes is not None:
+        minutes = cm_minutes_factor(minutes)
+        if minutes is None:
+            raise ValueError('掛け目は1.0〜30.0分（小数点1桁まで）で選んでください。')
     profile = st.session_state['cm_profile']
     data = {'profile_id': profile, 'age': age, 'updated_at': datetime.now(timezone.utc).isoformat()}
     if minutes is not None:
-        data['minutes_per_year'] = minutes
+        data['minutes_per_year'] = int(minutes) if minutes.is_integer() else minutes
     cm_account_request('POST', '/rest/v1/chokomana_learner_settings', data,
         {'on_conflict': 'profile_id'}, 'resolution=merge-duplicates,return=minimal')
     st.session_state.pop('cm_plan_settings', None)
@@ -7048,7 +7063,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     extras = analysis.get('legacy_medal_ms_by_source', {})
     spent = cm_plan_subject_time(events, menus, profile, today, max(0, analysis['spent_ms']-sum(extras.values())))
     spent = {source: amount + extras.get(source, 0) for source, amount in spent.items()}
-    target = age * minutes_per_age * 60000
+    target = int(round(age * minutes_per_age * 60000))
     remaining = max(0, target - analysis['spent_ms'])
     reached = analysis['spent_ms'] >= target * .95
     for menu in menus:
@@ -7368,10 +7383,10 @@ def render_plan_time_panel(time_settings):
         with minutes_col:
             minutes = st.selectbox('掛け目（1歳あたりの分）', CM_MINUTES_PER_AGE_OPTIONS,
                                    index=CM_MINUTES_PER_AGE_OPTIONS.index(minutes_now)
-                                   if minutes_now in CM_MINUTES_PER_AGE_OPTIONS else 9,
-                                   format_func=lambda v: f'×{v}分', key='cm_plan_time_minutes',
+                                   if minutes_now in CM_MINUTES_PER_AGE_OPTIONS else 90,
+                                   format_func=lambda v: f'×{cm_fmt_num(v)}分', key='cm_plan_time_minutes',
                                    disabled=not time_settings['can_save_minutes'])
-        st.markdown(f'1日の目安：**{age}歳 × {minutes}分 = {age * minutes}分**')
+        st.markdown(f'1日の目安：**{age}歳 × {cm_fmt_num(minutes)}分 = {cm_fmt_num(age * minutes)}分**')
         if not time_settings['can_save_minutes']:
             st.caption('掛け目を保存するには、データベースに minutes_per_year 列の追加が必要です。いまは×10分で計算します。')
         if cm_button('保存', key='cm_plan_time_save', type='primary'):
@@ -7490,7 +7505,7 @@ def render_daily_plan(apps, return_event=None):
         completed = sum(bool(item['done']) for item in visible_items)
         pending_count = len(visible_items) - completed
         minutes_per_age=p.get('minutes_per_year',CM_DEFAULT_MINUTES_PER_AGE)
-        summary=f'<p class="cm-plan-summary">{age}歳 × {minutes_per_age}分 · 目安{age*minutes_per_age}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
+        summary=f'<p class="cm-plan-summary">{age}歳 × {cm_fmt_num(minutes_per_age)}分 · 目安{cm_fmt_num(age*minutes_per_age)}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
         if visible_items:
             progress = f'達成 {completed}／{len(visible_items)}件'
             if pending_count:
@@ -7537,7 +7552,7 @@ def render_daily_plan(apps, return_event=None):
             st.write('単元の復習間隔は正答が続くと1→3→7→14→30日へ延ばし、つまずくと翌日に戻します。')
             st.write('「もういちど 1もん」は、ざっくり名人で間違えた問題を約3日後に出します。'
                      '自力で正解したら約1週間後に類題を出します。1日1問までです。')
-            st.write(f'1日の目安は年齢×{minutes_per_age}分です（「時間の設定」で変更できます）。休憩は学習時間に含めません。'
+            st.write(f'1日の目安は年齢×{cm_fmt_num(minutes_per_age)}分です（「時間の設定」で変更できます）。休憩は学習時間に含めません。'
                      '同じ単元は1日3回を目安にします。配分を変更しても、完了済み・進行中の課題は残ります。')
             st.write('「学習しない」にした分類はここに表示されません。学んだ記録は残ります。')
             st.write('所要時間は保証値ではありません。単元を開始してから終了するまでの時間を別の記録に残し、同じ問題数で3回以上そろうと直近10回の中央値を使います。それまでは仮の目安です。国語は1単元3分を下限にしています。')
