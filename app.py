@@ -6853,6 +6853,65 @@ def cm_graduation_states(profile=None):
     return cm_plan_rows('chokomana_graduation_states',{'profile_id':'eq.'+profile,'select':'profile_id,source_app,items,revision','order':'source_app'})
 
 
+CM_UNLOCK_SOURCES = ('geometry', 'geography')
+
+
+def cm_unlocked_menus(states):
+    """「進む条件」を満たして鍵を解除した次の段階（一度開いたら開いたまま）。"""
+    return {(row['source_app'], key[7:]) for row in states for key, item in (row.get('items') or {}).items()
+            if key.startswith('unlock:') and isinstance((item or {}).get('record'), dict)}
+
+
+def cm_record_plan_unlocks(profile, states, menus, analysis):
+    """図形・ちりで「進む条件」を満たした単元の、次の段階の鍵を解除して記録する（アプリ側がこの記録を見て開ける）。"""
+    from collections import defaultdict
+    from uuid import uuid4
+
+    done = cm_unlocked_menus(states)
+    wanted = defaultdict(dict)
+    for menu in menus:
+        source = menu['source_app']
+        if source not in CM_UNLOCK_SOURCES:
+            continue
+        ss = analysis['stats'].get((source, menu['menu_id'], menu['content_version'])) or {}
+        if not ss.get('mastered') or (ss.get('medals') or {}).get('practice_only'):
+            continue
+        for next_id in menu.get('next_menu_ids') or []:
+            if isinstance(next_id, str) and (source, next_id) not in done:
+                wanted[source][next_id] = menu['menu_id']
+    if not wanted:
+        return
+    table = '/rest/v1/chokomana_graduation_states'
+    now = datetime.now(timezone.utc).isoformat()
+    for source, targets in wanted.items():
+        scope = {'profile_id': 'eq.' + profile, 'source_app': 'eq.' + source}
+        try:
+            for _ in range(4):
+                rows = cm_account_request('GET', table, params={**scope, 'select': 'items,revision', 'limit': '1'})
+                if not isinstance(rows, list):
+                    break
+                items = (rows[0].get('items') or {}) if rows else {}
+                changes = {'unlock:' + next_id: {'version': str(uuid4()), 'record': {
+                               'menu_id': next_id, 'unlocked_at': now, 'recognition': 'plan_advance', 'from_menu_id': from_id}}
+                           for next_id, from_id in targets.items()
+                           if not isinstance((items.get('unlock:' + next_id) or {}).get('record'), dict)}
+                if not changes:
+                    break
+                updated = {'items': {**items, **changes}, 'updated_at': now}
+                if rows:
+                    revision = rows[0]['revision']
+                    result = cm_account_request('PATCH', table, {**updated, 'revision': revision + 1},
+                                                {**scope, 'revision': 'eq.' + str(revision)}, 'return=representation')
+                else:
+                    result = cm_account_request('POST', table, {**updated, 'profile_id': profile, 'source_app': source, 'revision': 1},
+                                                {'on_conflict': 'profile_id,source_app'}, 'resolution=ignore-duplicates,return=representation')
+                if isinstance(result, list) and result:
+                    break
+        except RuntimeError as exc:
+            # 記録できなくても今日やることは作る（次に作るときにもう一度記録する）。
+            cm_diag_record('operation', 'cm_record_plan_unlocks', status='error', error=exc)
+
+
 def cm_focused_menus(states):
     return {(row['source_app'], key[6:]) for row in states for key, item in (row.get('items') or {}).items()
             if key.startswith('focus:') and isinstance((item or {}).get('record'), dict)}
@@ -7154,6 +7213,9 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         lambda: cm_graduation_states(profile),
         lambda: cm_geometry_locked_menus(profile) if 'geometry' in ready else [],
     )
+    # 「進む条件」で鍵を解除した級は、図形アプリでも開いているので鍵ありとしない。
+    geometry_locked = [menu_id for menu_id in geometry_locked
+                       if ('geometry', menu_id) not in cm_unlocked_menus(graduation_states)]
     # 鍵のかかった級（まだアプリで選べない単元）は、今日やることに選ばない。
     locked = {('geometry', menu_id) for menu_id in geometry_locked}
     focus = cm_focused_menus(graduation_states)
@@ -7230,6 +7292,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             key = (menu['source_app'], menu['menu_id'], menu['content_version'])
             analysis['stats'].setdefault(key, {})['graduated'] = True
     cm_apply_unit_durations(analysis, menus, events, profile)
+    cm_record_plan_unlocks(profile, graduation_states, menus, analysis)
     kuku_ready = cm_soroban_kuku_ready(menus, analysis)
     enabled_sources = {source for source in ready - excluded_sources if balance[CM_SOURCE_SUBJECT[source]] > 0}
     skipped = graduated | required  # Required units are added separately below.
