@@ -5140,9 +5140,10 @@ def cm_plan_analyze(events, menus, profile, today):
         recent_aid = values[-1]['aid']
         last_set = [v for v in values if v['aid'] == recent_aid]
         last_rate = sum(v['correct'] and v['clean'] for v in last_set) / len(last_set)
-        # Questions must vary, with evidence in multiple actual attempts, before advancing.
-        mastered = (len(clean) >= 8 and len(aids) >= 2 and len({v['question'] for v in clean if v['question']}) >= 4
-                    and rate >= .9 and last_rate >= .85)
+        # メダルが少ないうちの「できた」：正答率85％以上で、出た問題をすべて1度は正解している。
+        asked = {v['question'] for v in values if v['question']}
+        solved = {v['question'] for v in values if v['question'] and v['correct']}
+        mastered = rate is not None and rate >= .85 and bool(asked) and asked <= solved
         weak = len(last_set) >= 4 and last_rate < .7
         daily = defaultdict(list)
         for v in values:
@@ -5272,13 +5273,14 @@ def cm_medal_progress(analysis, medals, menus, events, profile, today):
         counts=Counter(r['grade'] for r in rows);summaries[m['source_app']].update(counts)
         consecutive=0
         for row in reversed(recent):
-            if row['grade']!='gold':break
+            if row['grade'] not in ('gold','silver'):break
             consecutive+=1
         recent5=recent[-5:];recent_weights=[.85**(len(recent)-i-1) for i in range(len(recent))];den=sum(recent_weights)
         gold_rate=sum(w for w,r in zip(recent_weights,recent) if r['grade']=='gold')/den
         quality=sum(w*{'gold':1.,'silver':.65,'bronze':.35,'white':.05}[r['grade']] for w,r in zip(recent_weights,recent))/den
         practice_only=(m['source_app']=='moji' or m.get('assessment_method') in ('self_report','guided_exposure','self_confirmation'))
-        advance=not practice_only and (consecutive>=2 or (len(recent5)>=3 and sum(r['grade']=='gold' for r in recent5)/len(recent5)>=.8 and recent[-1]['grade']=='gold'))
+        # 次へ進む：銀メダル以上が2回続く、または最近5回のうち3回以上が銀メダル以上で最後も銀メダル以上。
+        advance=not practice_only and (consecutive>=2 or (sum(r['grade'] in ('gold','silver') for r in recent5)>=3 and recent[-1]['grade'] in ('gold','silver')))
         weak=not practice_only and not advance and len(recent)>=2 and (gold_rate<.5 or all(r['grade']!='gold' for r in recent[-2:]))
         ms={'total':len(rows),'counts':dict(counts),'recent_count':len(recent),'gold_rate':gold_rate,'quality':quality,'gold_streak':consecutive,
             'advance':advance,'weak':weak,'best_grade':'gold' if counts['gold'] else 'silver' if counts['silver'] else 'bronze' if counts['bronze'] else 'white',
@@ -5379,7 +5381,7 @@ def cm_plan_candidates(menus, analysis, today, focus=()):
             else:
                 reason, score = ('理解をたしかめる', 75) if ss else ('はじめの力だめし', 70)
             if key(m)==key(frontier) and advanced_by_medals and not ss:
-                reason,score='金メダルが続いたので、次の単元へ',108
+                reason,score='銀メダル以上が続いたので、次の単元へ',108
             if m['source_app']=='soroban' and m['menu_id'] in CM_SOROBAN_KUKU_MENUS and not ss:
                 reason,score='1桁の足し算・引き算をクリアしたので、九九の暗記',max(score,100)
             if m['source_app']=='moji':
@@ -5428,7 +5430,7 @@ def cm_english_candidates(menus, analysis, today, focus=()):
         predecessors=[p for p in english if m['menu_id'] in (p.get('next_menu_ids') or []) and ss(p).get('medals',{}).get('advance')]
         if row.get('weak'):reason,score='もういちど練習',110+20*(1-row['posterior'])
         elif row and row.get('due',today)<=today:reason,score='思い出す復習',105+min(15,(today-row['due']).days)
-        elif predecessors:reason,score='金メダルが続いたので、次の単元へ',108
+        elif predecessors:reason,score='銀メダル以上が続いたので、次の単元へ',108
         else:reason,score='おとと ことばの練習' if stage in ('alphabet','matching','speech') else '理解をたしかめる',70
         estimate=analysis['durations'].get(k)
         measured=bool(estimate and estimate['question_count']==m.get('question_count_default',m.get('planned_question_count')))
