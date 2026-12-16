@@ -6752,6 +6752,49 @@ def render_analysis_management():
     st.caption('重点単元は「きょう やること」で優先します。必須単元は毎日必ず1回分を入れます。修了認定すると重点・必須設定を解除します。')
 
 
+# 図形アプリの級の鍵（図形 app.py の cm_level_gates と同じ判定）。
+# 上級・特級・名人は、ひとつ下の級の「チャレンジ」直近10回の平均正答率が90%をこえるまで開かない。
+# 鍵のかかった級は、子どもがアプリで選べないので「今日やること」に載せない。
+CM_GEOMETRY_LEVEL_GATES = {'advanced': 'intermediate', 'expert': 'advanced', 'master': 'expert'}
+CM_GEOMETRY_GATE_ROUNDS = 10
+CM_GEOMETRY_GATE_RATE = 0.9
+
+
+def cm_geometry_locked_menus(profile):
+    """鍵のかかっている図形の級の menu_id。読めないときは、アプリと同じく全部鍵ありとみなす。"""
+    locked_all = sorted('geometry.level.' + key for key in CM_GEOMETRY_LEVEL_GATES)
+    try:
+        stamps = cm_account_request('GET', '/rest/v1/chokomana_stamps', params={
+            'profile_id': 'eq.' + profile, 'source_app': 'eq.geometry',
+            'difficulty': 'in.(' + ','.join(sorted(set(CM_GEOMETRY_LEVEL_GATES.values()))) + ')',
+            'select': 'attempt_id,difficulty,correct_count,total_count,category_label,finished_at',
+            'order': 'finished_at.desc', 'limit': '80'})
+        if not isinstance(stamps, list):
+            return locked_all
+        stamps = [r for r in stamps if r.get('category_label') != 'QA' and type(r.get('correct_count')) is int
+                  and type(r.get('total_count')) is int and r['total_count'] > 0]
+        ids = [str(r['attempt_id']) for r in stamps if r.get('attempt_id')]
+        modes = {}
+        if ids:
+            rows = cm_account_request('GET', '/rest/v1/chokomana_learning_events', params={
+                'profile_id': 'eq.' + profile, 'source_app': 'eq.geometry', 'event_type': 'eq.session_started',
+                'attempt_id': 'in.(' + ','.join(ids) + ')', 'select': 'attempt_id,mode:payload->>original_mode'})
+            if not isinstance(rows, list):
+                return locked_all
+            modes = {str(r['attempt_id']): r.get('mode') for r in rows}
+    except RuntimeError as exc:
+        cm_diag_record('operation', 'cm_geometry_gates', status='error', error=exc)
+        return locked_all
+    locked = []
+    for key, previous in CM_GEOMETRY_LEVEL_GATES.items():
+        recent = [r for r in stamps if r['difficulty'] == previous
+                  and modes.get(str(r['attempt_id'])) == 'challenge'][:CM_GEOMETRY_GATE_ROUNDS]
+        average = sum(r['correct_count'] / r['total_count'] for r in recent) / len(recent) if recent else None
+        if not (len(recent) >= CM_GEOMETRY_GATE_ROUNDS and average is not None and average > CM_GEOMETRY_GATE_RATE):
+            locked.append('geometry.level.' + key)
+    return sorted(locked)
+
+
 def cm_graduation_states(profile=None):
     profile=profile or st.session_state['cm_profile']
     return cm_plan_rows('chokomana_graduation_states',{'profile_id':'eq.'+profile,'select':'profile_id,source_app,items,revision','order':'source_app'})
@@ -7053,16 +7096,21 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     now = datetime.now(timezone.utc).isoformat()
     ready = set(allowed_sources) & CM_SOURCE_SUBJECT.keys()
     geography_ready = 'geography' in ready
-    previous, graduation_states = cm_parallel_reads(
+    previous, graduation_states, geometry_locked = cm_parallel_reads(
         lambda: cm_saved_daily_plan(profile, today),
         lambda: cm_graduation_states(profile),
+        lambda: cm_geometry_locked_menus(profile) if 'geometry' in ready else [],
     )
+    # 鍵のかかった級（まだアプリで選べない単元）は、今日やることに選ばない。
+    locked = {('geometry', menu_id) for menu_id in geometry_locked}
     focus = cm_focused_menus(graduation_states)
     required = cm_required_menus(graduation_states)
     selection_context = {
         'planner_version': CM_PLANNER_VERSION, 'balance': balance, 'ready': sorted(ready),
         'age': age, 'minutes_per_year': minutes_per_age, 'graduation': cm_graduation_fingerprint(graduation_states),
         'excluded_sources': sorted(excluded_sources)}
+    if geometry_locked:
+        selection_context['locked'] = list(geometry_locked)
     if required:
         selection_context['required'] = cm_focus_fingerprint(required)
     # A saved list is reused only when it already carries every required unit.
@@ -7132,10 +7180,11 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     kuku_ready = cm_soroban_kuku_ready(menus, analysis)
     enabled_sources = {source for source in ready - excluded_sources if balance[CM_SOURCE_SUBJECT[source]] > 0}
     skipped = graduated | required  # Required units are added separately below.
-    candidates = [candidate for candidate in cm_plan_candidates(ordinary_menus, analysis, today, focus - graduated)
+    selectable_menus = [menu for menu in ordinary_menus if (menu['source_app'], menu['menu_id']) not in locked]
+    candidates = [candidate for candidate in cm_plan_candidates(selectable_menus, analysis, today, focus - graduated)
                   if candidate['source_app'] in enabled_sources and candidate['key'][:2] not in skipped]
     candidates += [candidate for candidate in cm_graduated_check_candidates(
-                       ordinary_menus, analysis, today, graduated, cm_graduated_dates(graduation_states))
+                       selectable_menus, analysis, today, graduated, cm_graduated_dates(graduation_states))
                    if candidate['source_app'] in enabled_sources and candidate['key'][:2] not in required]
     check_keys = {candidate['key'] for candidate in candidates if candidate.get('graduated_check')}
     for candidate in candidates:
@@ -7144,8 +7193,10 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     created = old.get('generated_at') or now
     day_start = datetime.combine(today, datetime.min.time(), TOKYO).isoformat()
     old_context = old.get('selection_context', {})
-    migrate = bool(old_context) and old_context != selection_context and {
-        **old_context, 'planner_version': CM_PLANNER_VERSION} == selection_context
+    # 鍵の状態だけが変わったときも、選んだ課題はそのまま残す（鍵のかかった単元だけ外して振り替える）。
+    unlocked_view = lambda context: {k: v for k, v in context.items() if k != 'locked'}
+    migrate = bool(old_context) and old_context != selection_context and unlocked_view({
+        **old_context, 'planner_version': CM_PLANNER_VERSION}) == unlocked_view(selection_context)
     previous_items = [{**item, 'plan_item_id': item.get('plan_item_id') or str(uuid4()),
                        'assigned_at': item.get('assigned_at') or created} for item in old.get('items', [])]
     old_items = cm_reconcile_plan(previous_items, events, stamps, profile, today, created)
@@ -7162,7 +7213,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         key = (item['source_app'], item['menu_id'], item['content_version'])
         has_started = cm_plan_started(item, open_starts)
         reusable[key] = item
-        keep_assignment = (migrate and key[0] in enabled_sources
+        keep_assignment = (migrate and key[0] in enabled_sources and key[:2] not in locked
                            and (key[:2] not in graduated or key in check_keys))
         if not keep_assignment:
             if not item['completed_count'] and not has_started:
