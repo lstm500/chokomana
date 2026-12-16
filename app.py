@@ -5417,6 +5417,8 @@ def cm_english_candidates(menus, analysis, today, focus=()):
         k=key(m);row=ss(m);stage=m.get('learning_stage');required=m.get('requires_menu_ids') or []
         gate=(m.get('unlock_requirements') or {}).get('all_best_grade_gold') or []
         if gate and not all(best_gold(mid) for mid in gate):continue
+        # 「えいごの ぶんを きいて えらぼう」はいちばん上のコース。英語アプリと同じく、4たく（quiz10）を全部金メダルにするまで選ばない。
+        if stage=='listening' and not all(best_gold(q['menu_id']) for q in english if q.get('category_id','').startswith('quiz10_')):continue
         if stage=='quiz':
             if required and not all(passed(mid) for mid in required):continue
         elif required and not all(mid in by_id and (completed.get(key(by_id[mid]),0)>0 or passed(mid)) for mid in required):continue
