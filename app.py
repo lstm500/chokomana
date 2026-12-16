@@ -5144,6 +5144,8 @@ def cm_plan_analyze(events, menus, profile, today):
         asked = {v['question'] for v in values if v['question']}
         solved = {v['question'] for v in values if v['question'] and v['correct']}
         mastered = rate is not None and rate >= .85 and bool(asked) and asked <= solved
+        # メダルが少ないうちの「前の段階へ戻る」：正答率60％未満で、5回以上取り組んでいる。
+        retreat = rate is not None and rate < .6 and len(aids) >= 5
         weak = len(last_set) >= 4 and last_rate < .7
         daily = defaultdict(list)
         for v in values:
@@ -5157,7 +5159,7 @@ def cm_plan_analyze(events, menus, profile, today):
                 streak = 0
         interval = (1, 3, 7, 14, 30)[min(max(streak-1, 0), 4)]
         last_day = max(daily)
-        stats[key] = {'mastered': mastered, 'weak': weak, 'accuracy': rate,
+        stats[key] = {'mastered': mastered, 'weak': weak, 'retreat': retreat, 'accuracy': rate,
             'posterior': (1+sum(v['correct'] for v in clean))/(2+len(clean)),
             'due': last_day + timedelta(days=1 if weak else interval), 'last_day': last_day,
             'attempts': len(aids), 'count': len(clean),
@@ -5280,13 +5282,18 @@ def cm_medal_progress(analysis, medals, menus, events, profile, today):
         quality=sum(w*{'gold':1.,'silver':.65,'bronze':.35,'white':.05}[r['grade']] for w,r in zip(recent_weights,recent))/den
         practice_only=(m['source_app']=='moji' or m.get('assessment_method') in ('self_report','guided_exposure','self_confirmation'))
         # 次へ進む：銀メダル以上が2回続く、または最近5回のうち3回以上が銀メダル以上で最後も銀メダル以上。
-        advance=not practice_only and (consecutive>=2 or (sum(r['grade'] in ('gold','silver') for r in recent5)>=3 and recent[-1]['grade'] in ('gold','silver')))
+        advance=not practice_only and cm_medal_advance([r['grade'] for r in recent])
         weak=not practice_only and not advance and len(recent)>=2 and (gold_rate<.5 or all(r['grade']!='gold' for r in recent[-2:]))
         ms={'total':len(rows),'counts':dict(counts),'recent_count':len(recent),'gold_rate':gold_rate,'quality':quality,'gold_streak':consecutive,
             'advance':advance,'weak':weak,'best_grade':'gold' if counts['gold'] else 'silver' if counts['silver'] else 'bronze' if counts['bronze'] else 'white',
-            'last_day':recent[-1]['when'].astimezone(TOKYO).date(),'practice_only':practice_only}
+            'last_day':recent[-1]['when'].astimezone(TOKYO).date(),'practice_only':practice_only,
+            'last_time':recent[-1]['when'],'history':[(r['when'],r['grade']) for r in recent]}
         ss=stats.setdefault(k,{'mastered':False,'weak':False,'accuracy':None,'posterior':.5,'count':0,'attempts':0,'practice_ready':False,'last_day':ms['last_day'],'due':today})
         ss['medals']=ms
+        if not practice_only and len(rows)>=5:
+            ss['retreat']=cm_medal_retreat([r['grade'] for r in rows])
+        elif practice_only:
+            ss['retreat']=False
         if not practice_only:
             if advance:
                 ss.update(mastered=True,weak=False,due=ms['last_day']+timedelta(days=(3,7,14,30)[min(max(consecutive-2,0),3)]))
@@ -5329,7 +5336,35 @@ def cm_medal_candidate(candidate, analysis):
     return candidate
 
 
-def cm_plan_candidates(menus, analysis, today, focus=()):
+CM_MEDAL_HIGH = ('gold', 'silver')
+
+
+def cm_medal_advance(grades):
+    """次へ進む：銀メダル以上が2回続く、または最近5回のうち3回以上が銀メダル以上で最後も銀メダル以上。"""
+    streak = 0
+    for grade in reversed(grades):
+        if grade not in CM_MEDAL_HIGH:
+            break
+        streak += 1
+    last5 = grades[-5:]
+    return streak >= 2 or (sum(g in CM_MEDAL_HIGH for g in last5) >= 3 and bool(grades) and grades[-1] in CM_MEDAL_HIGH)
+
+
+def cm_medal_retreat(grades):
+    """前の段階へ戻る（メダルが5回以上あるとき）：銅メダル以下が5回続く、
+    または最近5回のうち3回以上が銅メダル以下で最後も銅メダル以下。"""
+    if len(grades) < 5:
+        return False
+    low = [g not in CM_MEDAL_HIGH for g in grades]
+    streak = 0
+    for is_low in reversed(low):
+        if not is_low:
+            break
+        streak += 1
+    return streak >= 5 or (sum(low[-5:]) >= 3 and low[-1])
+
+
+def cm_plan_candidates(menus, analysis, today, focus=(), hold=()):
     from collections import defaultdict
     groups = defaultdict(list); stats = analysis['stats']; candidates = []
     def key(m): return (m['source_app'],m['menu_id'],m['content_version'])
@@ -5360,12 +5395,24 @@ def cm_plan_candidates(menus, analysis, today, focus=()):
             advanced_by_medals=advanced_by_medals or bool(fs.get('medals',{}).get('advance'))
             frontier=nexts[0];fs=stats.get(key(frontier),{})
             learned='learn' in frontier.get('mode_options',[]) and analysis['completed'].get(key(frontier),0)>0
-        chosen = [frontier] + [m for m in mm if key(m) != key(frontier) and (
+        # 前の段階へ戻る：今の段階の成績が続けて低いとき、1つ下の段階を出す（必須・重点・修了認定の段階は対象外）。
+        # 下の段階で、戻ったあとのメダルが「進む条件」を満たしたら、また今の段階に戻す。
+        retreated_from = None
+        if fs.get('retreat') and key(frontier)[:2] not in focus and key(frontier)[:2] not in hold:
+            lower = next((m for m in mm if frontier['menu_id'] in (m.get('next_menu_ids') or [])), None)
+            if lower is None and mm.index(frontier) > 0:
+                lower = mm[mm.index(frontier) - 1]
+            ls = stats.get(key(lower), {}) if lower else {}
+            since = fs.get('medals', {}).get('last_time')
+            again = [g for t, g in ls.get('medals', {}).get('history', []) if since is None or t > since]
+            if lower and not ls.get('graduated') and not cm_medal_advance(again):
+                retreated_from, frontier = frontier, lower
+        chosen = [frontier] + [m for m in mm if key(m) != key(frontier) and (retreated_from is None or key(m) != key(retreated_from)) and (
             key(m)[:2] in focus or (m in observed and stats.get(key(m), {}).get('due', today + timedelta(days=1)) <= today))]
         for m in chosen:
             ss = stats.get(key(m), {})
             if ss.get('graduated'):continue
-            if ss.get('mastered') and ss.get('due', today)>today and key(m)[:2] not in focus:
+            if ss.get('mastered') and ss.get('due', today)>today and key(m)[:2] not in focus and not (retreated_from and m is frontier):
                 continue
             required = m.get('prerequisite_skill_ids')
             if required:
@@ -5382,6 +5429,8 @@ def cm_plan_candidates(menus, analysis, today, focus=()):
                 reason, score = ('理解をたしかめる', 75) if ss else ('はじめの力だめし', 70)
             if key(m)==key(frontier) and advanced_by_medals and not ss:
                 reason,score='銀メダル以上が続いたので、次の単元へ',108
+            if retreated_from is not None and m is frontier:
+                reason,score='もどって練習',106
             if m['source_app']=='soroban' and m['menu_id'] in CM_SOROBAN_KUKU_MENUS and not ss:
                 reason,score='1桁の足し算・引き算をクリアしたので、九九の暗記',max(score,100)
             if m['source_app']=='moji':
@@ -7185,7 +7234,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     enabled_sources = {source for source in ready - excluded_sources if balance[CM_SOURCE_SUBJECT[source]] > 0}
     skipped = graduated | required  # Required units are added separately below.
     selectable_menus = [menu for menu in ordinary_menus if (menu['source_app'], menu['menu_id']) not in locked]
-    candidates = [candidate for candidate in cm_plan_candidates(selectable_menus, analysis, today, focus - graduated)
+    candidates = [candidate for candidate in cm_plan_candidates(selectable_menus, analysis, today, focus - graduated, hold=required)
                   if candidate['source_app'] in enabled_sources and candidate['key'][:2] not in skipped]
     candidates += [candidate for candidate in cm_graduated_check_candidates(
                        selectable_menus, analysis, today, graduated, cm_graduated_dates(graduation_states))
