@@ -7438,18 +7438,17 @@ def render_plan_time_panel(time_settings):
             options = CM_AGE_OPTIONS if age_now in CM_AGE_OPTIONS or age_now is None else (*CM_AGE_OPTIONS, age_now)
             age = st.selectbox('年齢', options, index=options.index(age_now) if age_now in options else 5,
                                format_func=lambda v: f'{v}歳', key='cm_plan_time_age')
+        minutes = minutes_now
         with minutes_col:
-            minutes = st.selectbox('掛け目（1歳あたりの分）', CM_MINUTES_PER_AGE_OPTIONS,
-                                   index=CM_MINUTES_PER_AGE_OPTIONS.index(minutes_now)
-                                   if minutes_now in CM_MINUTES_PER_AGE_OPTIONS else 90,
-                                   format_func=lambda v: f'×{cm_fmt_num(v)}分', key='cm_plan_time_minutes',
-                                   disabled=not time_settings['can_save_minutes'])
+            # 掛け目は管理アプリ（みまもり）だけで変える。ここでは表示のみ。
+            st.markdown(f'<div style="font-size:14px;margin-bottom:4px">掛け目（1歳あたりの分）</div>'
+                        f'<div style="font-size:18px;font-weight:700;padding:6px 0">×{cm_fmt_num(minutes)}分</div>',
+                        unsafe_allow_html=True)
         st.markdown(f'1日の目安：**{age}歳 × {cm_fmt_num(minutes)}分 = {cm_fmt_num(age * minutes)}分**')
-        if not time_settings['can_save_minutes']:
-            st.caption('掛け目を保存するには、データベースに minutes_per_year 列の追加が必要です。いまは×10分で計算します。')
+        st.caption('掛け目は管理アプリ（みまもり）で変更できます。')
         if cm_button('保存', key='cm_plan_time_save', type='primary'):
             try:
-                cm_save_plan_age(age, minutes if time_settings['can_save_minutes'] else None)
+                cm_save_plan_age(age)
             except ValueError as exc:
                 cm_error(str(exc))
             except RuntimeError as exc:
@@ -7611,7 +7610,7 @@ def render_daily_plan(apps, return_event=None):
             st.write('単元の復習間隔は正答が続くと1→3→7→14→30日へ延ばし、つまずくと翌日に戻します。')
             st.write('「もういちど 1もん」は、ざっくり名人で間違えた問題を約3日後に出します。'
                      '自力で正解したら約1週間後に類題を出します。1日1問までです。')
-            st.write(f'1日の目安は年齢×{cm_fmt_num(minutes_per_age)}分です（「時間の設定」で変更できます）。休憩は学習時間に含めません。'
+            st.write(f'1日の目安は年齢×{cm_fmt_num(minutes_per_age)}分です（掛け目は管理アプリで変更できます）。休憩は学習時間に含めません。'
                      '同じ単元は1日3回を目安にします。配分を変更しても、完了済み・進行中の課題は残ります。')
             st.write('「学習しない」にした分類はここに表示されません。学んだ記録は残ります。')
             st.write('所要時間は保証値ではありません。単元を開始してから終了するまでの時間を別の記録に残し、同じ問題数で3回以上そろうと直近10回の中央値を使います。それまでは仮の目安です。国語は1単元3分を下限にしています。')
