@@ -3219,10 +3219,8 @@ def render_stamp_book(rows: list[dict], target_day: date, truncated: bool, *, sp
     except RuntimeError:
         levels = {grade: 1.0 for grade in GRADE_NAMES}
         st.caption("音量設定に接続できないため、標準の音量で再生します。")
-    if speech_profile and len(rhythm_rows) >= CM_MEDAL_MIMIC_MIN_COUNT:
-        awarded = len(rows) > len(rhythm_rows)
-        render_speech_rhythm(rhythm_rows, levels, speech_profile, target_day, awarded)
-    elif rhythm_rows:
+    # メダルの声を子どもがまねして話す機能（発話練習メダル）は廃止。聞くだけにする。
+    if rhythm_rows:
         components.html(voice_panel(rhythm_rows, levels), height=160, scrolling=False)
     with st.expander("くわしい学習の記録"):
         details = [{
