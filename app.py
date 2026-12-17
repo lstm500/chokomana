@@ -6807,7 +6807,8 @@ def render_analysis_management():
 # 図形アプリの級の鍵（図形 app.py の cm_level_gates と同じ判定）。
 # 上級・特級・名人は、ひとつ下の級の「チャレンジ」直近10回の平均正答率が90%をこえるまで開かない。
 # 鍵のかかった級は、子どもがアプリで選べないので「今日やること」に載せない。
-CM_GEOMETRY_LEVEL_GATES = {'advanced': 'intermediate', 'expert': 'advanced', 'master': 'expert'}
+# 図形アプリと同じ鍵。中級は準中級（2026-12-17追加）のチャレンジ直近10回の平均が90%をこえるまで鍵。
+CM_GEOMETRY_LEVEL_GATES = {'intermediate': 'preintermediate', 'advanced': 'intermediate', 'expert': 'advanced', 'master': 'expert'}
 CM_GEOMETRY_GATE_ROUNDS = 10
 CM_GEOMETRY_GATE_RATE = 0.9
 
