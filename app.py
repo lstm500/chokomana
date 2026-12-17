@@ -937,7 +937,7 @@ def cm_support_prefetch(groups):
                 for t,k in targets[offset:offset+40] if t==kind)
             clauses.append('and(target_type.eq.'+kind+',target_key.in.('+values+'))')
         params={'profile_id':'eq.'+profile,'or':'('+','.join(clauses)+')',
-            'select':'id,target_type,target_key,source_app,stamp_key,created_at,message_text,gift_char,supporter:cm_watch_supporters(name,color)',
+            'select':'id,target_type,target_key,source_app,stamp_key,created_at,read_at,message_text,gift_char,supporter:cm_watch_supporters(name,color)',
             'order':'created_at.desc,id','limit':'500'}
         for page in range(0,100000,500):
             part=cm_account_request('GET','/rest/v1/cm_watch_encouragements',params={**params,'offset':str(page)})
@@ -1580,7 +1580,7 @@ def cm_notice_ack(event):
     if not jump or jump.get('profile')!=st.session_state.get('cm_profile') or not isinstance(event,dict):return False
     if event.get('type')!='arrived' or event.get('nonce')!=jump['nonce'] or event.get('receipt_id')!=jump['receipt_id'] or event.get('anchor')!=jump['anchor']:return False
     cm_watch_request('child_read' if jump.get('legacy') else 'child_stamp_read',id=jump['receipt_id'])
-    st.session_state.pop('cm_receipt_jump',None);st.session_state.pop('cm_receipt_cache',None)
+    st.session_state.pop('cm_receipt_jump',None);st.session_state.pop('cm_receipt_cache',None);st.session_state.pop('cm_support_cache',None)
     return True
 
 def cm_show_gold_receipt(profile):
@@ -1664,7 +1664,7 @@ def render_receipts():
                 if row.get('gift_char'):st.markdown('🥇 **金メダル1枚**がとどいたよ')
                 st.caption(names.get(row.get('target_type'),'応援')+' · '+str(row.get('created_at',''))[:16].replace('T',' '))
                 if not row.get('read_at') and cm_button('みたよ！',key='cm_receipt_stamp_'+row['id']):
-                    try:cm_watch_request('child_stamp_read',id=row['id']);st.session_state.pop('cm_receipt_cache',None);st.rerun()
+                    try:cm_watch_request('child_stamp_read',id=row['id']);st.session_state.pop('cm_receipt_cache',None);st.session_state.pop('cm_support_cache',None);st.rerun()
                     except RuntimeError as exc:st.error(str(exc))
         for row in data.get('messages',[]):
             if row.get('sender')!='parent' or row.get('kind')!='stamp':continue
@@ -3135,7 +3135,8 @@ def cm_with_speech_speed(link):
 
 def render_home(apps: list[dict]) -> None:
     try:
-        general=cm_support_html(cm_support_rows('general',['general']),'general')
+        # ホームの「あなたへの応援」は未確認のものだけ出す。確認済みは「過去のスタンプ」で見られる。
+        general=cm_support_html([r for r in cm_support_rows('general',['general']) if not r.get('read_at')],'general')
         if general:st.markdown('<div id="cm-general-support">'+general+'</div>',unsafe_allow_html=True)
     except RuntimeError:pass
     with st.container(key="cm_home_heading"):
