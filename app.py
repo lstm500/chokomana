@@ -682,6 +682,7 @@ CM_LOGIN_STREAK_GOLD = 7
 # 朝のゴールデンタイム：みまもりで設定した時間内（開始以上・終了未満）に朝のログインをすると、メダルが3倍（3枚）。
 # 白は今日のログインがゴールデンタイムなら3倍。金は連続7日の全部、銀はその週の平日5日の全部が
 # ゴールデンタイムのログインなら3倍。過去の日も、いま設定されているゴールデンタイムで判定する。夕方は対象外。
+# 金・銀の日に今日の朝のログインがゴールデンタイムなら、金・銀に加えて白メダルも3枚つける。
 CM_LOGIN_GOLDEN_SLOTS = ("morning",)
 CM_LOGIN_GOLDEN_MULTIPLIER = 3
 CM_LOGIN_GOLDEN_DEFAULT = {"morning": (390, 420), "evening": (900, 1140)}
@@ -785,7 +786,13 @@ def cm_award_login_bonus(profile, target_day, slot):
     multipliers = {grade: 1 for grade in grades}
     if slot in CM_LOGIN_GOLDEN_SLOTS:
         times = {**times, target_day: now.hour * 60 + now.minute}
-        multipliers = cm_login_golden_multipliers(grades, times, target_day, cm_login_golden(profile, slot))
+        golden = cm_login_golden(profile, slot)
+        multipliers = cm_login_golden_multipliers(grades, times, target_day, golden)
+        # 金・銀の日も、今日の朝のログインがゴールデンタイムなら白メダルを3枚つける（金・銀の倍率は従来どおり）。
+        start, end = golden
+        if "white" not in grades and start <= times[target_day] < end:
+            grades = grades + ["white"]
+            multipliers["white"] = CM_LOGIN_GOLDEN_MULTIPLIER
     info = CM_LOGIN_SLOTS[slot]
     awarded = []
     for index, grade in enumerate(grades):
@@ -855,7 +862,10 @@ def cm_show_login_bonus(profile):
                          f'<ruby>全部<rt>ぜんぶ</rt></ruby> {info["ruby"]}に ログインできたね！')
         if not lines:
             lines.append(f'{info["ruby"]}の ログインボーナスだよ。')
-        if popup.get("golden"):
+        golden_grades = popup.get("golden") or []
+        if golden_grades and len(set(grades)) > 1 and golden_grades == ["white"]:
+            lines.append('ゴールデンタイムに ログインできたから、<ruby>白<rt>しろ</rt></ruby>メダルも 3<ruby>枚<rt>まい</rt></ruby>！')
+        elif golden_grades:
             lines.append('ゴールデンタイムに ログインできたから、メダルが 3<ruby>倍<rt>ばい</rt></ruby>！')
         kinds = list(dict.fromkeys(grades))
         got = "と".join(f'<ruby>{names[g][0]}<rt>{names[g][1]}</rt></ruby>メダル' for g in kinds)
@@ -870,7 +880,8 @@ def cm_show_login_bonus(profile):
                     + '<br>'.join(lines) + '</p>', unsafe_allow_html=True)
         slot_word = "朝" if popup.get("slot") == "morning" else "夕方"
         speech = (f"{slot_word}のログインボーナスです。"
-                  + ("ゴールデンタイムにログインできたから、メダルが3倍！" if popup.get("golden") else "")
+                  + (("ゴールデンタイムにログインできたから、白メダルも3枚！" if len(set(grades)) > 1 and popup.get("golden") == ["white"]
+                      else "ゴールデンタイムにログインできたから、メダルが3倍！") if popup.get("golden") else "")
                   + "と".join(names[g][0] + "メダル" for g in dict.fromkeys(grades)) + f"を{len(grades)}枚もらったよ。"
                   + f"{slot_word}は{streak}日連続です。")
         components.html(cm_plan_complete_speech_html(speech, CM_SPEECH_SPEEDS[cm_speech_speed()][1]), height=76)
