@@ -5780,7 +5780,7 @@ def cm_reconcile_plan(items, events, stamps, profile, day, generated_at):
         for item in result:
             if assigned and assigned!=item['plan_item_id']:continue
             if (item['source_app'],item['menu_id'])!=(key[0],p.get('menu_id')):continue
-            if not assigned and item.get('credit_from') and item['content_version']!=start.get('content_version'):continue
+            # 版番号の付け方がアプリとリストで違うことがある（そろばん等）ので、単元が同じなら数える。
             answered,planned=end['payload'].get('answered_count'),p.get('planned_question_count')
             # 予定の問題数以上に答えて完了した回（ずけいで1問多く出た回など）も達成に数える。
             if answered!=planned and not (type(answered) is int and type(planned) is int and answered>planned):continue
