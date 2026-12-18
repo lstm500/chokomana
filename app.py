@@ -6829,6 +6829,9 @@ def render_analysis_management():
 # 鍵のかかった級は、子どもがアプリで選べないので「今日やること」に載せない。
 # 図形アプリと同じ鍵。中級は準中級（2026-12-17追加）のチャレンジ直近10回の平均が90%をこえるまで鍵。
 CM_GEOMETRY_LEVEL_GATES = {'intermediate': 'preintermediate', 'advanced': 'intermediate', 'expert': 'advanced', 'master': 'expert'}
+# 2026-12-18：中級は、図形アプリ（CM_LEVEL_HOLD）と同じく、まだ鍵をかけたままにする。
+# 準中級の成績や、以前の「進む条件」で記録された解除（基礎級→中級）があっても、今日やることに載せない。
+CM_GEOMETRY_LEVEL_HOLD = ('geometry.level.intermediate',)
 CM_GEOMETRY_GATE_ROUNDS = 10
 CM_GEOMETRY_GATE_RATE = 0.9
 
@@ -7236,6 +7239,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     # 「進む条件」で鍵を解除した級は、図形アプリでも開いているので鍵ありとしない。
     geometry_locked = [menu_id for menu_id in geometry_locked
                        if ('geometry', menu_id) not in cm_unlocked_menus(graduation_states)]
+    if 'geometry' in ready:
+        geometry_locked = sorted(set(geometry_locked) | set(CM_GEOMETRY_LEVEL_HOLD))
     # 鍵のかかった級（まだアプリで選べない単元）は、今日やることに選ばない。
     locked = {('geometry', menu_id) for menu_id in geometry_locked}
     focus = cm_focused_menus(graduation_states)
