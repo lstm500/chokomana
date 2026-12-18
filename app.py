@@ -3627,8 +3627,17 @@ def _cm_preview_redirect() -> bool:
         st.error("このアプリのURLが設定されていないため開けません。")
         return True
     target = url.split("?", 1)[0].rstrip("/") + "/?" + urlencode({"cm_preview": preview})
-    st.caption("確認モードで開きます。この問題は記録されません。")
+    st.caption("確認モードで開きます。この問題は記録されません。自動で開かないときは、下のボタンを押してください。")
     st.link_button("この問題を開く", target, type="primary", use_container_width=True)
+    # ボタンを押さなくても、そのままその問題へ移る（このタブの最上位のページを置きかえる）。
+    # 部品の枠（iframe）からは最上位のページを直接動かせないので、最上位のページにスクリプトを入れて動かす。
+    to = json.dumps(target)
+    components.html(
+        "<script>(function(){var u=" + to + ";"
+        "try{var d=window.top.document,s=d.createElement('script');"
+        "s.textContent='location.replace('+JSON.stringify(u)+')';d.body.appendChild(s);return}catch(e){}"
+        "try{window.top.location.replace(u)}catch(e){}})();</script>",
+        height=0)
     return True
 
 
