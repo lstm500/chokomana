@@ -5741,18 +5741,6 @@ def cm_plan_subject_time(events, menus, profile, today, total_ms):
     return result
 
 
-def cm_plan_started(item, events):
-    for e in events:
-        if e.get('event_type')!='session_started' or e.get('source_app')!=item['source_app']:continue
-        p=e.get('payload') or {}
-        if p.get('plan_item_id')==item['plan_item_id']:return True
-        if (not p.get('plan_item_id') and p.get('menu_id')==item['menu_id']
-                and e.get('content_version')==item['content_version']):
-            when=cm_plan_date(e.get('occurred_at'));assigned=cm_plan_date(item.get('assigned_at'))
-            if when and assigned and when>=assigned:return True
-    return False
-
-
 def cm_reconcile_plan(items, events, stamps, profile, day, generated_at):
     """One completed attempt can credit one card once; medal is joined by attempt ID."""
     starts={}; ends={}; medals={}; seen=set()
@@ -6997,6 +6985,14 @@ def cm_plan_result_fingerprint(events, medals, today):
     return hashlib.sha256(json.dumps(sorted(set(completed))).encode()).hexdigest()
 
 
+def cm_plan_all_done(items, excluded, review=None):
+    """本体の表示と同じ範囲（除外した教科を除く・そろばんの復習を含む）がすべて終わっているか。"""
+    visible = [i for i in items if i.get('required') or i['source_app'] not in excluded]
+    if not visible or (review and not review.get('result')):
+        return False
+    return all(i['completed_count'] >= i['repetitions'] for i in visible)
+
+
 def cm_daily_progress(payload, profile, today):
     """Refresh today's progress only; never reselect or reorder assigned work."""
     lo=datetime.combine(today,datetime.min.time(),TOKYO)
@@ -7026,7 +7022,11 @@ def cm_daily_progress(payload, profile, today):
     remaining=max(0,payload['target_ms']-analysis['spent_ms'])
     planned=sum(i['duration_ms']*i['available_repetitions'] for i in items)
     reached=analysis['spent_ms']>=payload['target_ms']*.95
+    done_at = payload.get('completed_at')
+    if not done_at and cm_plan_all_done(items, excluded, payload.get('soroban_review')):
+        done_at = datetime.now(timezone.utc).isoformat()
     return {**payload,'items':items,'spent_ms':analysis['spent_ms'],
+        **({'completed_at':done_at} if done_at else {}),
         'result_fingerprint':cm_plan_result_fingerprint(events, medals, today),
         'measured_ms':analysis['measured_ms'],'estimated_ms':analysis['estimated_ms'],
         'missing_time':analysis['missing_time'],'partial_time':analysis['partial_time'],
@@ -7341,10 +7341,9 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     previous_items = [{**item, 'plan_item_id': item.get('plan_item_id') or str(uuid4()),
                        'assigned_at': item.get('assigned_at') or created} for item in old.get('items', [])]
     old_items = cm_reconcile_plan(previous_items, events, stamps, profile, today, created)
-    ended = {(event['source_app'], event['attempt_id']) for event in events
-             if event['event_type'] == 'session_ended'}
-    open_starts = [event for event in events if event['event_type'] == 'session_started'
-                   and (event['source_app'], event['attempt_id']) not in ended]
+    # 一度「ぜんぶ完了」になった日は、修了の変更などで作り直しても課題を足さず、完了の状態を保つ。
+    old_review = old.get('soroban_review') if review_enabled else None
+    day_complete = bool(old.get('completed_at')) or cm_plan_all_done(old_items, excluded_sources, old_review)
     counts = {}
     committed = {}
     items = {}
@@ -7352,16 +7351,18 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     current = {candidate['key']: candidate for candidate in candidates}
     for item in old_items:
         key = (item['source_app'], item['menu_id'], item['content_version'])
-        has_started = cm_plan_started(item, open_starts)
         reusable[key] = item
-        keep_assignment = (migrate and key[0] in enabled_sources and key[:2] not in locked
-                           and (key[:2] not in graduated or key in check_keys))
+        keep_assignment = day_complete or (migrate and key[0] in enabled_sources and key[:2] not in locked
+                                           and (key[:2] not in graduated or key in check_keys))
         if not keep_assignment:
-            if not item['completed_count'] and not has_started:
+            # 開始だけして終わっていない回（途中でやめた回）は、残りの回数に足さない。
+            if not item['completed_count']:
                 continue
-            item['repetitions'] = item['completed_count'] + int(has_started)
+            item['repetitions'] = item['completed_count']
         item['focused'] = key[:2] in focus and key[:2] not in graduated
-        if item.pop('required', False) and item['reason'] == '必須単元の練習':
+        if day_complete:
+            item['required'] = bool(item.get('required')) or key[:2] in required
+        elif item.pop('required', False) and item['reason'] == '必須単元の練習':
             item['reason'] = '単元の練習'
         if key in current:
             item['reason'] = current[key]['reason']
@@ -7376,15 +7377,19 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
 
     # Required units: always one card per day, regardless of balance, exclusion, age range or time.
     missing_required = required - {(menu['source_app'], menu['menu_id']) for menu in required_menus}
-    for menu in required_menus:
+    for menu in ([] if day_complete else required_menus):
         source = menu['source_app']
         key = (source, menu['menu_id'], menu['content_version'])
-        existing = items.get(key) or reusable.get(key)
+        # 版番号が変わっても、同じ単元のカードは1枚にまとめる（完了した回もそのまま引き継ぐ）。
+        prior_key = key if key in items else next((k for k in items if k[:2] == key[:2]), None)
+        prior = items.pop(prior_key) if prior_key else None
+        if prior_key:
+            counts.pop(prior_key, None)
+        existing = prior or reusable.get(key) or next((v for k, v in reusable.items() if k[:2] == key[:2]), None)
         estimate = analysis['durations'].get(key)
         measured = bool(estimate and estimate['question_count'] ==
                         menu.get('question_count_default', menu.get('planned_question_count')))
         duration = max(1, cm_min_unit_duration(source, estimate['ms'] if measured else menu['estimated_duration_ms']))
-        prior = items.get(key)
         repetitions = max(1, prior['repetitions'] if prior else 0)
         assigned_ms = duration * repetitions - (prior['duration_ms'] * prior['repetitions'] if prior else 0)
         counts[key] = repetitions
@@ -7404,7 +7409,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         committed['soroban'] = committed.get('soroban', 0) + CM_SOROBAN_REVIEW_MS
     # Budget the assigned work separately from time logged outside the daily list.
     selection_ms = max(0, target - sum(committed.values()))
-    selected = cm_build_daily_plan(candidates, selection_ms, counts, committed, balance,
+    selected = [] if day_complete else cm_build_daily_plan(candidates, selection_ms, counts, committed, balance,
         prefer_kuku=kuku_ready and not pending_kuku and cm_kuku_today_count(analysis) == 0)
     covered_subjects = {CM_SOURCE_SUBJECT[source] for source in committed if source in enabled_sources}
     covered_subjects.update(CM_SOURCE_SUBJECT[candidate['source_app']] for candidate in selected)
@@ -7412,7 +7417,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     used_ms = sum(c['duration_ms'] * c['repetitions'] for c in selected)
     for candidate in sorted(candidates, key=lambda c: (not c.get('focused'), -c['score'], c['duration_ms'], c['key'])):
         subject = CM_SOURCE_SUBJECT[candidate['source_app']]
-        if subject not in covered_subjects and used_ms + candidate['duration_ms'] <= selection_ms:
+        if not day_complete and subject not in covered_subjects and used_ms + candidate['duration_ms'] <= selection_ms:
             selected.append({**candidate, 'repetitions': 1})
             covered_subjects.add(subject)
             used_ms += candidate['duration_ms']
@@ -7450,6 +7455,10 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         'progress_menus': [{k:m[k] for k in progress_fields if k in m} for m in menus]}
     if missing_required:
         payload['missing_required'] = sorted(missing_required)
+    if old.get('completed_at'):
+        payload['completed_at'] = old['completed_at']
+    elif cm_plan_all_done(reconciled, excluded_sources, old_review if 'soroban_review' in old else (review if review_enabled else None)):
+        payload['completed_at'] = now
     if 'soroban_review' in old:
         payload['soroban_review'] = old['soroban_review']
     elif review_known:
