@@ -6873,7 +6873,7 @@ def cm_unlocked_menus(states):
             if key.startswith('unlock:') and isinstance((item or {}).get('record'), dict)}
 
 
-def cm_record_plan_unlocks(profile, states, menus, analysis):
+def cm_record_plan_unlocks(profile, states, menus, analysis, extra=None):
     """図形・ちりで「進む条件」を満たした単元の、次の段階の鍵を解除して記録する（アプリ側がこの記録を見て開ける）。"""
     from collections import defaultdict
     from uuid import uuid4
@@ -6890,6 +6890,10 @@ def cm_record_plan_unlocks(profile, states, menus, analysis):
         for next_id in menu.get('next_menu_ids') or []:
             if isinstance(next_id, str) and (source, next_id) not in done:
                 wanted[source][next_id] = menu['menu_id']
+    # みまもりの「次の級へ」で開ける級。
+    for (source, next_id), (_, from_id) in (extra or {}).items():
+        if (source, next_id) not in done:
+            wanted[source].setdefault(next_id, from_id)
     if not wanted:
         return
     table = '/rest/v1/chokomana_graduation_states'
@@ -6921,6 +6925,52 @@ def cm_record_plan_unlocks(profile, states, menus, analysis):
         except RuntimeError as exc:
             # 記録できなくても今日やることは作る（次に作るときにもう一度記録する）。
             cm_diag_record('operation', 'cm_record_plan_unlocks', status='error', error=exc)
+
+
+# みまもりの「次の級へ」：修了にはせず、次の級を開けて重点と同じ扱いで「今日やること」に出す。
+# 次の級の直近3回の平均正答率が50%以上になったら、今の級は「今日やること」に出さない（修了の記録はしない）。
+CM_NEXT_TRIAL_ROUNDS = 3
+CM_NEXT_TRIAL_RATE = 0.5
+
+
+def cm_next_menus(states):
+    """「次の級へ」を設定した単元（修了認定済みは除く）。"""
+    result = set()
+    for row in states:
+        items = row.get('items') or {}
+        for key, item in items.items():
+            if key.startswith('next:') and isinstance((item or {}).get('record'), dict):
+                menu_id = key[len('next:'):]
+                if not isinstance((items.get('unit:' + menu_id) or {}).get('record'), dict):
+                    result.add((row['source_app'], menu_id))
+    return result
+
+
+def cm_next_targets(catalog, advanced):
+    """「次の級へ」の単元ごとの、次の級の (source_app, menu_id) の一覧（教材台帳の next_menu_ids）。"""
+    latest = {}
+    for row in sorted(catalog, key=lambda r: (r.get('published_at', ''), r.get('content_version', ''))):
+        if row.get('entry_type') == 'menu':
+            latest[(row['source_app'], row['entry_id'])] = row.get('payload') or {}
+    targets = {}
+    for source, menu_id in advanced:
+        nexts = [n for n in (latest.get((source, menu_id), {}).get('next_menu_ids') or [])
+                 if isinstance(n, str) and latest.get((source, n), {}).get('is_active') is not False and (source, n) in latest]
+        if nexts:
+            targets[(source, menu_id)] = [(source, n) for n in nexts]
+    return targets
+
+
+def cm_next_trial_passed(targets, medals, events):
+    """次の級の直近3回（完了してメダルの出た回）の平均正答率が50%以上か。"""
+    menu_of = {(e['source_app'], str(e['attempt_id'])): (e.get('payload') or {}).get('menu_id')
+               for e in events if e.get('event_type') == 'session_started'}
+    wanted = set(targets)
+    scores = sorted(((m.get('finished_at') or '', m['correct_count'] / m['total_count']) for m in medals
+                     if (m.get('source_app'), menu_of.get((m.get('source_app'), str(m.get('attempt_id'))))) in wanted
+                     and m.get('category_label') != 'QA' and type(m.get('correct_count')) is int
+                     and type(m.get('total_count')) is int and m['total_count'] > 0), reverse=True)[:CM_NEXT_TRIAL_ROUNDS]
+    return len(scores) >= CM_NEXT_TRIAL_ROUNDS and round(sum(rate for _, rate in scores) / len(scores), 6) >= CM_NEXT_TRIAL_RATE
 
 
 def cm_focused_menus(states):
@@ -7298,6 +7348,15 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             events = [row for row in events if row.get('source_app') != 'geography'] + geography['events']
             all_medals = [row for row in all_medals if row.get('source_app') != 'geography'] + geography['medals']
     ordinary_menus = cm_plan_menus(catalog, age)
+    # 「次の級へ」：次の級は年齢の範囲外でも選べるようにし、重点と同じ扱いにする。
+    next_targets = cm_next_targets(catalog, cm_next_menus(graduation_states))
+    next_keys = {t for targets in next_targets.values() for t in targets}
+    if next_keys:
+        known = {(menu['source_app'], menu['menu_id']) for menu in ordinary_menus}
+        ordinary_menus += [menu for menu in cm_plan_menus(catalog, age, required_only=next_keys - known)]
+        # 図形・ちりの級の鍵は「次の級へ」で開ける（図形の中級は図形アプリの方針で鍵のまま）。
+        locked = {key for key in locked if key not in next_keys or key[1] in CM_GEOMETRY_LEVEL_HOLD}
+        focus = focus | {key for key in next_keys if key not in locked}
     required_menus = cm_plan_menus(catalog, age, required_only=required) if required else []
     ordinary_keys = {(menu['source_app'], menu['menu_id']) for menu in ordinary_menus}
     menus = ordinary_menus + [menu for menu in required_menus if (menu['source_app'], menu['menu_id']) not in ordinary_keys]
@@ -7317,10 +7376,15 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             key = (menu['source_app'], menu['menu_id'], menu['content_version'])
             analysis['stats'].setdefault(key, {})['graduated'] = True
     cm_apply_unit_durations(analysis, menus, events, profile)
-    cm_record_plan_unlocks(profile, graduation_states, menus, analysis)
+    cm_record_plan_unlocks(profile, graduation_states, menus, analysis,
+                           {target: current for current, targets in next_targets.items() for target in targets
+                            if target[0] in CM_UNLOCK_SOURCES and target not in locked})
+    # 次の級の直近3回が50%以上になった今の級は、今日やることに出さない（修了の記録はしない）。
+    paused = {current for current, targets in next_targets.items()
+              if current not in required and cm_next_trial_passed(targets, all_medals, events)}
     kuku_ready = cm_soroban_kuku_ready(menus, analysis)
     enabled_sources = {source for source in ready - excluded_sources if balance[CM_SOURCE_SUBJECT[source]] > 0}
-    skipped = graduated | required  # Required units are added separately below.
+    skipped = graduated | required | paused  # Required units are added separately below.
     selectable_menus = [menu for menu in ordinary_menus if (menu['source_app'], menu['menu_id']) not in locked]
     candidates = [candidate for candidate in cm_plan_candidates(selectable_menus, analysis, today, focus - graduated, hold=required)
                   if candidate['source_app'] in enabled_sources and candidate['key'][:2] not in skipped]
@@ -7330,6 +7394,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     check_keys = {candidate['key'] for candidate in candidates if candidate.get('graduated_check')}
     for candidate in candidates:
         candidate['duration_ms'] = cm_min_unit_duration(candidate['source_app'], candidate['duration_ms'])
+        if candidate['key'][:2] in next_keys and candidate['key'][:2] not in graduated:
+            candidate['reason'] = '次の級に挑戦'
 
     created = old.get('generated_at') or now
     day_start = datetime.combine(today, datetime.min.time(), TOKYO).isoformat()
