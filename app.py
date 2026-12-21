@@ -93,7 +93,7 @@ CM_SUBJECT_BALANCE_TABLE = '/rest/v1/chokomana_subject_balance'
 APP_DEFINITIONS = (
     {"id": "kotoba", "title": "こくご・ことば", "tag": "ことばを広げる", "symbol": "言", "secret": "KOTOBA_APP_URL", "icon": "あ"},
     {"id": "soroban", "title": "そろばん", "tag": "計算にチャレンジ", "symbol": "算", "secret": "SOROBAN_APP_URL", "icon": "123"},
-    {"id": "geometry", "title": "さんすう", "tag": "図形で考える", "symbol": "図", "secret": "GEOMETRY_APP_URL", "icon": "△"},
+    {"id": "geometry", "title": "さんすう", "tag": "図形で考える", "symbol": "数", "secret": "GEOMETRY_APP_URL", "icon": "△"},
     {"id": "geography", "title": "しゃかい・ちり", "tag": "日本地図パズル", "symbol": "地", "secret": "GEOGRAPHY_APP_URL", "icon": "地"},
     {"id": "english", "title": "えいご・ジュニア", "tag": "おとと ことばで あそぼう", "symbol": "英", "secret": "ENGLISH_APP_URL", "icon": "ABC"},
     {"id": "moji", "title": "ひらがな・カタカナ", "tag": "もじを かこう", "symbol": "字", "secret": "MOJI_APP_URL", "icon": "あア"},
