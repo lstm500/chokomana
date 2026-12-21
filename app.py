@@ -4674,7 +4674,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-16-track-gates'
+CM_PLANNER_VERSION = 'adaptive-17-track-attempts'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -5383,8 +5383,15 @@ def cm_medal_retreat(grades):
     return streak >= 5 or (sum(low[-5:]) >= 3 and low[-1])
 
 
+# 系統に入る前に、1つ下の段階で必要な試行回数（最後まで終えた回数）。
+# そろばん上級は、中級の最終段階（掛け算3・割り算3）をそれぞれ5回以上やってから。
+CM_TRACK_MIN_ATTEMPTS = {
+ 'soroban:calculation:advanced': {'soroban:calculation:mm3': 5, 'soroban:calculation:md3': 5},
+}
+
+
 def cm_track_gate_locked(menus, analysis, focus=()):
-    """系統の鍵（CM_TRACK_GATES）を満たしていない系統の単元。
+    """系統の鍵（CM_TRACK_GATES）と必要な試行回数（CM_TRACK_MIN_ATTEMPTS）を満たしていない系統の単元。
     自由に1回試しただけ（できていない）の記録では鍵を外さない。
     系統のどれかを身につけた・修了した・重点にした場合は、鍵を外したものとして扱う。"""
     from collections import defaultdict
@@ -5395,11 +5402,15 @@ def cm_track_gate_locked(menus, analysis, focus=()):
     groups = defaultdict(list)
     for m in menus:
         group = m.get('progression_group_id')
-        if group in CM_TRACK_GATES:
+        if group in CM_TRACK_GATES or group in CM_TRACK_MIN_ATTEMPTS:
             groups[(m['source_app'], group)].append(m)
+    completed = {}
+    for (source, mid, _), n in analysis.get('completed', {}).items():
+        completed[mid] = completed.get(mid, 0) + n
     locked = set()
     for (source, group), mm in groups.items():
-        if all(passed(mid) for mid in CM_TRACK_GATES[group]):
+        attempts_ok = all(completed.get(mid, 0) >= n for mid, n in CM_TRACK_MIN_ATTEMPTS.get(group, {}).items())
+        if attempts_ok and all(passed(mid) for mid in CM_TRACK_GATES.get(group, [])):
             continue
         if any(passed(m['menu_id']) or (source, m['menu_id']) in focus for m in mm):
             continue
