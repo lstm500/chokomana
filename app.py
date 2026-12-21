@@ -4674,7 +4674,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-18-grade-challenge'
+CM_PLANNER_VERSION = 'adaptive-19-suken-exam'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -5433,6 +5433,51 @@ def cm_geometry_grade_locked(catalog, medals, states):
             if not opened and m['menu_id'] not in graduated and m['menu_id'] not in unlocked:
                 locked.add(('geometry', m['menu_id']))
     return locked
+
+
+
+# 2026-12-22：算数アプリの数検検定（geometry.exam.<級>.<1|2>）の鍵（算数アプリの cm_exam_locked と同じ判定）。
+# 日本数学検定協会の受検の目安（11級＝小1 … 6級＝小6・5級＝中1・4級＝中2）に合わせて、
+# 9〜6級は学年別チャレンジの同じ学年の「まとめテスト中級」で金メダル（またはみまもりで修了）をとると開く。11・10級は最初から。
+# 5級は6級の前半・後半に合格（7割）、4級は5級1次・2次の前半・後半に合格（1次7割・2次6割）したあと。みまもりで開けた単元は開く。
+CM_GEOMETRY_EXAM_GATE = {'9': 'mix_g3_2', '8': 'mix_g4_2', '7': 'mix_g5_2', '6': 'mix_g6_2'}
+
+
+def cm_geometry_exam_locked(catalog, medals, states):
+    import math
+    menus = [row.get('payload') or {} for row in catalog
+             if row.get('source_app') == 'geometry' and (row.get('payload') or {}).get('exam_level')]
+    if not menus:
+        return set()
+    gold, passed = set(), set()
+    for row in medals:
+        if row.get('source_app') != 'geometry':
+            continue
+        key = str(row.get('difficulty') or '')
+        if row.get('grade') == 'gold':
+            gold.add(key)
+        if row.get('category_key') == 'geometry_exam' and key.startswith('exam_'):
+            level = key[5:].rsplit('_', 1)[0]
+            c, t = row.get('correct_count'), row.get('total_count')
+            if isinstance(c, int) and isinstance(t, int) and t > 0 and c >= math.ceil(t * (0.6 if level.endswith('b') else 0.7)):
+                passed.add(key)
+    graduated, opened = set(), set()
+    for row in states:
+        if row.get('source_app') != 'geometry':
+            continue
+        for key, item in (row.get('items') or {}).items():
+            if isinstance((item or {}).get('record'), dict):
+                if key.startswith('unit:'):
+                    graduated.add(key[5:]); opened.add(key[5:])
+                elif key.startswith('unlock:'):
+                    opened.add(key[7:])
+    both = lambda lv: all('exam_%s_%d' % (lv, h) in passed for h in (1, 2))
+    rule = {'11': True, '10': True, '5a': both('6') and 'mix_g6_2' in gold, '5b': both('6') and 'mix_g6_2' in gold,
+            '4a': both('5a') and both('5b'), '4b': both('5a') and both('5b')}
+    for level, mix in CM_GEOMETRY_EXAM_GATE.items():
+        rule[level] = mix in gold or 'geometry.grade_mix.' + mix[4:] in graduated
+    return {('geometry', m['menu_id']) for m in menus
+            if not rule.get(str(m.get('exam_level'))) and m['menu_id'] not in opened}
 
 
 def cm_track_gate_locked(menus, analysis, focus=()):
@@ -7548,6 +7593,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     # 図形「学年別チャレンジ」：まだ開いていない学年の単元・まとめテストは出さない。
     if 'geometry' in ready:
         locked |= {k for k in cm_geometry_grade_locked(catalog, all_medals, graduation_states) if k not in required}
+        # 算数「数検検定」：学年別チャレンジの進み具合で開いていない級は出さない。
+        locked |= {k for k in cm_geometry_exam_locked(catalog, all_medals, graduation_states) if k not in required}
     cm_record_plan_unlocks(profile, graduation_states, menus, analysis,
                            {target: current for current, targets in next_targets.items() for target in targets
                             if target[0] in CM_UNLOCK_SOURCES and target not in locked})
