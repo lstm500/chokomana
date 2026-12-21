@@ -77,7 +77,7 @@ CM_MEDAL_SPEECH_SPELLINGS = {
     "もじ": "文字", "すう": "数", "えい": "英 映 永 エイ", "おん": "音 恩 温",
     "ち": "地 血 字 知", "はな": "花 鼻 華", "ごい": "語彙 語い", "けろ": "ケロ",
 }
-SUBJECT_NAMES = {"kotoba": "国語", "soroban": "そろばん", "geometry": "図形", "english": "英語", "moji": "ひらがな・カタカナ", "reading": "読書", "geography": "社会・地理"}
+SUBJECT_NAMES = {"kotoba": "国語", "soroban": "そろばん", "geometry": "算数", "english": "英語", "moji": "ひらがな・カタカナ", "reading": "読書", "geography": "社会・地理"}
 CM_SCHOOL_SUBJECTS = {
     'japanese': ('国語', ('kotoba', 'reading')),
     'math': ('算数', ('soroban', 'geometry')),
@@ -93,7 +93,7 @@ CM_SUBJECT_BALANCE_TABLE = '/rest/v1/chokomana_subject_balance'
 APP_DEFINITIONS = (
     {"id": "kotoba", "title": "こくご・ことば", "tag": "ことばを広げる", "symbol": "言", "secret": "KOTOBA_APP_URL", "icon": "あ"},
     {"id": "soroban", "title": "そろばん", "tag": "計算にチャレンジ", "symbol": "算", "secret": "SOROBAN_APP_URL", "icon": "123"},
-    {"id": "geometry", "title": "ずけいのアトリエ", "tag": "図形で考える", "symbol": "図", "secret": "GEOMETRY_APP_URL", "icon": "△"},
+    {"id": "geometry", "title": "さんすう", "tag": "図形で考える", "symbol": "図", "secret": "GEOMETRY_APP_URL", "icon": "△"},
     {"id": "geography", "title": "しゃかい・ちり", "tag": "日本地図パズル", "symbol": "地", "secret": "GEOGRAPHY_APP_URL", "icon": "地"},
     {"id": "english", "title": "えいご・ジュニア", "tag": "おとと ことばで あそぼう", "symbol": "英", "secret": "ENGLISH_APP_URL", "icon": "ABC"},
     {"id": "moji", "title": "ひらがな・カタカナ", "tag": "もじを かこう", "symbol": "字", "secret": "MOJI_APP_URL", "icon": "あア"},
@@ -2986,7 +2986,7 @@ def cm_launch_connection_hints(apps):
 
 def home_cards_html(apps: list[dict]) -> str:
     """One native anchor per subject, kept side-by-side at phone widths."""
-    labels = {"kotoba": "こくご", "soroban": "そろばん", "geometry": "ずけい", "english": "えいご", "moji": "もじ", "reading": "どくしょ", "geography": "しゃかい・ちり"}
+    labels = {"kotoba": "こくご", "soroban": "そろばん", "geometry": "さんすう", "english": "えいご", "moji": "もじ", "reading": "どくしょ", "geography": "しゃかい・ちり"}
     icons = {
         "kotoba": '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 13c10-3 17-1 24 4 7-5 14-7 24-4v37c-9-3-16-1-24 4-8-5-15-7-24-4Z" fill="currentColor" opacity=".16"/><path d="M8 13c10-3 17-1 24 4 7-5 14-7 24-4v37c-9-3-16-1-24 4-8-5-15-7-24-4Zm24 4v37M15 25l10 3m-10 7 10 3m14-10 10-3m-10 13 10-3" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
         "soroban": '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="6" y="10" width="52" height="44" rx="5" fill="currentColor" opacity=".12"/><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 10h52v44H6ZM7 28h50M19 14v36m13-36v36m13-36v36"/></g><g fill="currentColor"><path d="m12 21 7-5 7 5-7 5Zm13 0 7-5 7 5-7 5Zm13 0 7-5 7 5-7 5ZM12 35l7-5 7 5-7 5Zm0 11 7-5 7 5-7 5Zm13-11 7-5 7 5-7 5Zm0 11 7-5 7 5-7 5Zm13-11 7-5 7 5-7 5Zm0 11 7-5 7 5-7 5Z"/></g></svg>',
@@ -8338,7 +8338,7 @@ function init(p,d){
    if(anchor&&(anchor.classList.contains('cm-subject')||anchor.classList.contains('cm-plan-launch')||anchor.closest('[data-testid="stLinkButton"]'))){
     const cls=anchor.className||'';let source=anchor.getAttribute?.('data-source')||['soroban','kotoba','geometry','english','moji','reading','geography'].find(s=>cls.includes('cm-subject-'+s));
     // For native link buttons, infer app ONLY from the registered fixed title labels.
-    if(!source){const label=(anchor.textContent||'').trim();source=label.startsWith('そろばん')?'soroban':label.startsWith('こくご')?'kotoba':label.startsWith('ずけい')?'geometry':label.startsWith('えいご')?'english':label.startsWith('もじ')?'moji':'app'}
+    if(!source){const label=(anchor.textContent||'').trim();source=label.startsWith('そろばん')?'soroban':label.startsWith('こくご')?'kotoba':label.startsWith('さんすう')||label.startsWith('ずけい')?'geometry':label.startsWith('えいご')?'english':label.startsWith('もじ')?'moji':'app'}
     let trace;try{trace=new URL(anchor.href).searchParams.get('cm_trace')}catch{}state.add('external_app_open',source,{status:'destination_display_unmeasured',trace_id:trace||null,menu_id:anchor.getAttribute('data-menu')||null});state.persist();return;
    }
    let action=null;
