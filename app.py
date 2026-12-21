@@ -4674,7 +4674,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-15-app-split'
+CM_PLANNER_VERSION = 'adaptive-16-track-gates'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -5381,6 +5381,30 @@ def cm_medal_retreat(grades):
             break
         streak += 1
     return streak >= 5 or (sum(low[-5:]) >= 3 and low[-1])
+
+
+def cm_track_gate_locked(menus, analysis, focus=()):
+    """系統の鍵（CM_TRACK_GATES）を満たしていない系統の単元。
+    自由に1回試しただけ（できていない）の記録では鍵を外さない。
+    系統のどれかを身につけた・修了した・重点にした場合は、鍵を外したものとして扱う。"""
+    from collections import defaultdict
+    stats = analysis['stats']
+    key = lambda m: (m['source_app'], m['menu_id'], m['content_version'])
+    known = {m['menu_id']: stats.get(key(m), {}) for m in menus}
+    passed = lambda mid: bool(known.get(mid, {}).get('mastered') or known.get(mid, {}).get('graduated'))
+    groups = defaultdict(list)
+    for m in menus:
+        group = m.get('progression_group_id')
+        if group in CM_TRACK_GATES:
+            groups[(m['source_app'], group)].append(m)
+    locked = set()
+    for (source, group), mm in groups.items():
+        if all(passed(mid) for mid in CM_TRACK_GATES[group]):
+            continue
+        if any(passed(m['menu_id']) or (source, m['menu_id']) in focus for m in mm):
+            continue
+        locked |= {(source, m['menu_id']) for m in mm}
+    return locked
 
 
 def cm_plan_candidates(menus, analysis, today, focus=(), hold=()):
@@ -7463,6 +7487,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             key = (menu['source_app'], menu['menu_id'], menu['content_version'])
             analysis['stats'].setdefault(key, {})['graduated'] = True
     cm_apply_unit_durations(analysis, menus, events, profile)
+    # 系統の鍵（例：そろばん上級は「…×4」の足し算・引き算を身につけてから）を満たしていない単元は出さない。
+    locked |= {k for k in cm_track_gate_locked(ordinary_menus, analysis, focus) if k not in required}
     cm_record_plan_unlocks(profile, graduation_states, menus, analysis,
                            {target: current for current, targets in next_targets.items() for target in targets
                             if target[0] in CM_UNLOCK_SOURCES and target not in locked})
