@@ -4674,7 +4674,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-17-track-attempts'
+CM_PLANNER_VERSION = 'adaptive-18-grade-challenge'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -5388,6 +5388,51 @@ def cm_medal_retreat(grades):
 CM_TRACK_MIN_ATTEMPTS = {
  'soroban:calculation:advanced': {'soroban:calculation:mm3': 5, 'soroban:calculation:md3': 5},
 }
+
+
+def cm_geometry_grade_locked(catalog, medals, states):
+    """図形「学年別チャレンジ」の鍵（図形アプリの cm_grade_locked と同じ判定）。
+    ・小3はいつでも。次の学年は、1つ下の学年の単元の9割で金メダル（またはみまもりで修了）。
+    ・まとめテスト初級は、その学年の全単元を1回ずつやったあと。中級・上級は1つ下の級で金メダル。
+    ・みまもりの修了・「次の級へ」で開けた単元は開いている。"""
+    import math
+    menus = [row.get('payload') or {} for row in catalog
+             if row.get('source_app') == 'geometry' and (row.get('payload') or {}).get('test_kind') in ('unit', 'mix')]
+    if not menus:
+        return set()
+    done, gold = set(), set()
+    for row in medals:
+        if row.get('source_app') == 'geometry' and row.get('category_key') in ('geometry_test', 'geometry_test_mix'):
+            done.add(str(row.get('difficulty') or ''))
+            if row.get('grade') == 'gold':
+                gold.add(str(row.get('difficulty') or ''))
+    graduated, unlocked = set(), set()
+    for row in states:
+        if row.get('source_app') != 'geometry':
+            continue
+        for key, item in (row.get('items') or {}).items():
+            if isinstance((item or {}).get('record'), dict):
+                if key.startswith('unit:'):
+                    graduated.add(key[5:])
+                elif key.startswith('unlock:'):
+                    unlocked.add(key[7:])
+    grades = sorted({m['grade_order'] for m in menus if isinstance(m.get('grade_order'), int)})
+    locked, previous_ok = set(), True
+    for i, grade in enumerate(grades):
+        units = [m for m in menus if m.get('grade_order') == grade and m['test_kind'] == 'unit']
+        mixes = sorted((m for m in menus if m.get('grade_order') == grade and m['test_kind'] == 'mix'), key=lambda m: m.get('mix_level') or 0)
+        grade_open = i == 0 or previous_ok
+        for m in units:
+            if not grade_open and m['menu_id'] not in graduated and m['menu_id'] not in unlocked:
+                locked.add(('geometry', m['menu_id']))
+        cleared = sum(1 for m in units if m['difficulty_id'] in gold or m['menu_id'] in graduated)
+        previous_ok = bool(units) and cleared >= math.ceil(len(units) * 0.9)
+        all_done = all(m['difficulty_id'] in done or m['menu_id'] in graduated for m in units)
+        for j, m in enumerate(mixes):
+            opened = grade_open and (all_done if j == 0 else mixes[j - 1]['difficulty_id'] in gold)
+            if not opened and m['menu_id'] not in graduated and m['menu_id'] not in unlocked:
+                locked.add(('geometry', m['menu_id']))
+    return locked
 
 
 def cm_track_gate_locked(menus, analysis, focus=()):
@@ -7500,6 +7545,9 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     cm_apply_unit_durations(analysis, menus, events, profile)
     # 系統の鍵（例：そろばん上級は「…×4」の足し算・引き算を身につけてから）を満たしていない単元は出さない。
     locked |= {k for k in cm_track_gate_locked(ordinary_menus, analysis, focus) if k not in required}
+    # 図形「学年別チャレンジ」：まだ開いていない学年の単元・まとめテストは出さない。
+    if 'geometry' in ready:
+        locked |= {k for k in cm_geometry_grade_locked(catalog, all_medals, graduation_states) if k not in required}
     cm_record_plan_unlocks(profile, graduation_states, menus, analysis,
                            {target: current for current, targets in next_targets.items() for target in targets
                             if target[0] in CM_UNLOCK_SOURCES and target not in locked})
