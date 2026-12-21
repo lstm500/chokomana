@@ -7121,6 +7121,86 @@ def cm_geography_plan_data(profile):
     return data
 
 
+def cm_geography_lock_data(profile):
+    """ちりの鍵の判定に使う、メニューと「どの県を探検し終えたか」の記録。"""
+    catalog = cm_geography_menu_catalog()
+    try:
+        events = cm_plan_rows('chokomana_learning_events', {
+            'profile_id': 'eq.' + profile, 'source_app': 'eq.geography',
+            'event_type': 'in.(session_started,session_ended)',
+            'select': 'attempt_id,event_type,payload', 'order': 'occurred_at'})
+    except RuntimeError:
+        # 読めないときは、探検の記録なし（＝鍵あり）として扱う。
+        events = None
+    return catalog, events
+
+
+def cm_geography_locked_menus(catalog, events, states):
+    """鍵のかかっている ちり の単元の menu_id（ちりアプリの canOpenCourse と同じ判定）。
+    ・中級・上級：同じ地方の1つ下の級を修了、またはその級で地方の県を全部探検すると開く。
+    ・全国：その級の7地方をすべて（修了、または県を全部探検）すると開く。
+    ・みまもりの修了・「進む条件」などで鍵を解除した単元は開いている。"""
+    latest = {}
+    for row in sorted(catalog or [], key=lambda r: (r.get('published_at') or '', r.get('content_version') or '')):
+        payload = row.get('payload') or {}
+        # 級のある今のメニューだけ（ちりアプリが選ばせるのと同じ範囲）。
+        if (row.get('entry_type') == 'menu' and isinstance(payload.get('prefectures'), list)
+                and payload.get('region') and isinstance(payload.get('level'), int)):
+            latest[row['entry_id']] = payload
+    if not latest:
+        return []
+    graduated, unlocked = set(), set()
+    for row in states:
+        if row.get('source_app') != 'geography':
+            continue
+        for key, item in (row.get('items') or {}).items():
+            if not isinstance((item or {}).get('record'), dict):
+                continue
+            if key.startswith('unit:'):
+                graduated.add(key[5:])
+            elif key.startswith('unlock:'):
+                unlocked.add(key[7:])
+    level = lambda menu: (menu.get('level') or 1) if menu else 1
+    started, ended = {}, {}
+    for e in events or []:
+        payload = e.get('payload') or {}
+        if e.get('event_type') == 'session_started':
+            started[e.get('attempt_id')] = payload
+        elif e.get('event_type') == 'session_ended' and payload.get('status') == 'completed':
+            ended[e.get('attempt_id')] = payload
+    # (級, 地方の単元か) ごとの、探検し終えた県。
+    done = {}
+    for attempt, end in ended.items():
+        start = started.get(attempt) or {}
+        pref = end.get('prefecture_id') or start.get('prefecture_id')
+        if not pref:
+            continue
+        menu = latest.get(start.get('menu_id'))
+        regional = bool(menu) and menu['region'] != 'all' and pref in menu['prefectures']
+        done.setdefault((level(menu), False), set()).add(pref)
+        if regional:
+            done.setdefault((level(menu), True), set()).add(pref)
+
+    def finished(menu_id, menu):
+        prefs = done.get((level(menu), menu['region'] != 'all'), set())
+        return menu_id in graduated or set(menu['prefectures']) <= prefs
+
+    def level_open(menu_id, menu):
+        if level(menu) <= 1 or menu_id in unlocked:
+            return True
+        previous = next(((i, m) for i, m in latest.items()
+                         if m['region'] == menu['region'] and level(m) == level(menu) - 1), None)
+        return bool(previous) and finished(*previous)
+
+    def national_open(menu):
+        regional = [(i, m) for i, m in latest.items() if m['region'] != 'all' and level(m) == level(menu)]
+        return bool(regional) and all(finished(i, m) for i, m in regional)
+
+    return sorted(menu_id for menu_id, menu in latest.items()
+                  if menu_id not in unlocked
+                  and not (level_open(menu_id, menu) and (menu['region'] != 'all' or national_open(menu))))
+
+
 def cm_refresh_saved_daily_plan(row, payload, profile, today):
     if payload == row['payload']:
         return payload
@@ -7281,26 +7361,33 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     now = datetime.now(timezone.utc).isoformat()
     ready = set(allowed_sources) & CM_SOURCE_SUBJECT.keys()
     geography_ready = 'geography' in ready
-    previous, graduation_states, geometry_locked = cm_parallel_reads(
+    previous, graduation_states, geometry_locked, geography_lock_data = cm_parallel_reads(
         lambda: cm_saved_daily_plan(profile, today),
         lambda: cm_graduation_states(profile),
         lambda: cm_geometry_locked_menus(profile) if 'geometry' in ready else [],
+        lambda: cm_geography_lock_data(profile) if geography_ready else None,
     )
     # 「進む条件」で鍵を解除した級は、図形アプリでも開いているので鍵ありとしない。
     geometry_locked = [menu_id for menu_id in geometry_locked
                        if ('geometry', menu_id) not in cm_unlocked_menus(graduation_states)]
     if 'geometry' in ready:
         geometry_locked = sorted(set(geometry_locked) | set(CM_GEOMETRY_LEVEL_HOLD))
+    # ちり：まだ開いていない級・全国（アプリで選べない単元）。
+    geography_locked = []
+    if geography_lock_data:
+        if geography_lock_data[1] is None:
+            cm_diag_record('operation', 'cm_geography_lock_data', status='error', error=RuntimeError('events unavailable'))
+        geography_locked = cm_geography_locked_menus(*geography_lock_data, graduation_states)
     # 鍵のかかった級（まだアプリで選べない単元）は、今日やることに選ばない。
-    locked = {('geometry', menu_id) for menu_id in geometry_locked}
+    locked = {('geometry', menu_id) for menu_id in geometry_locked} | {('geography', menu_id) for menu_id in geography_locked}
     focus = cm_focused_menus(graduation_states)
     required = cm_required_menus(graduation_states)
     selection_context = {
         'planner_version': CM_PLANNER_VERSION, 'balance': balance, 'ready': sorted(ready),
         'age': age, 'minutes_per_year': minutes_per_age, 'graduation': cm_graduation_fingerprint(graduation_states),
         'excluded_sources': sorted(excluded_sources)}
-    if geometry_locked:
-        selection_context['locked'] = list(geometry_locked)
+    if geometry_locked or geography_locked:
+        selection_context['locked'] = list(geometry_locked) + list(geography_locked)
     if required:
         selection_context['required'] = cm_focus_fingerprint(required)
     # A saved list is reused only when it already carries every required unit.
