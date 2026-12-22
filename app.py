@@ -4731,7 +4731,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-20-geometry-grade-first'
+CM_PLANNER_VERSION = 'adaptive-21-geometry-study'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -5538,13 +5538,56 @@ def cm_geometry_exam_locked(catalog, medals, states):
 
 
 
+# 2026-12-23：算数アプリの「検定を学ぶ」（geometry.study.<級>.<番号>）の鍵と、今日やることに1つまぜる項目。
+# 鍵（算数アプリの cm_study_state と同じ判定）：11・10級は最初から。9級からは、1つ下の級のすべての項目で銀メダル以上（みまもりの修了も数える）。
+def cm_geometry_study_state(catalog, medals, states):
+    """(鍵のかかっている単元の集合, 今の級の項目のうちまだ銀に届いていない menu_id〔取り組んだ回数の少ない順→画面の並び順〕)"""
+    menus = {}
+    for row in sorted(catalog, key=lambda r: (r.get('published_at', ''), r.get('content_version', ''))):
+        p = row.get('payload') or {}
+        if row.get('source_app') == 'geometry' and p.get('category_id') == 'geometry_study' and isinstance(p.get('study_level'), int):
+            menus[p['menu_id']] = p
+    if not menus:
+        return set(), []
+    by_key = {p['difficulty_id']: mid for mid, p in menus.items()}
+    cleared, tries, unlocked = set(), {}, set()
+    for row in medals:
+        if row.get('source_app') == 'geometry' and row.get('category_key') == 'geometry_study':
+            mid = by_key.get(str(row.get('difficulty') or ''))
+            if mid:
+                tries[mid] = tries.get(mid, 0) + 1
+                if row.get('grade') in CM_MEDAL_HIGH:
+                    cleared.add(mid)
+    for row in states:
+        if row.get('source_app') == 'geometry':
+            for key, item in (row.get('items') or {}).items():
+                if isinstance((item or {}).get('record'), dict):
+                    if key.startswith('unit:'):
+                        cleared.add(key[5:]); unlocked.add(key[5:])
+                    elif key.startswith('unlock:'):
+                        unlocked.add(key[7:])
+    locked, current, grade_open = set(), [], True
+    for level in sorted({p['study_level'] for p in menus.values()}, reverse=True):
+        mids = sorted((m for m in menus if menus[m]['study_level'] == level), key=lambda m: menus[m].get('study_index') or 0)
+        if level >= 10:
+            grade_open = True
+        if not grade_open:
+            locked |= {('geometry', m) for m in mids if m not in unlocked}
+        todo = [m for m in mids if m not in cleared]
+        # 開いている級のうち、いちばん上のまだ終わっていない級から出す（10級が終われば9級へ）。
+        if grade_open and todo:
+            current = todo
+        grade_open = grade_open and not todo
+    return locked, sorted(current, key=lambda m: (tries.get(m, 0), menus[m].get('study_index') or 0))
+
+
 # 2026-12-22：算数（geometry）の今日やることは、学年別チャレンジ（geometry.grade.* / geometry.grade_mix.*）と図形チャレンジ（geometry.level.*）から出す。
 # 数検検定は、学年別チャレンジの進み具合で開いた級（9級以上）のうち、まだ合格していないいちばん上の級（なければ11級→10級）の、次にやる半分（前半→後半）を1つだけまぜる。
 # 計算チャレンジ（geometry.calc.*）など、ほかの算数の単元は出さない（みまもりで必須・重点にした単元は別に出る）。
 CM_GEOMETRY_EXAM_ORDER = ('11', '10', '9', '8', '7', '6', '5a', '5b', '4a', '4b')
 
 
-def cm_geometry_plan_allowed(menus, medals, locked):
+def cm_geometry_plan_allowed(menus, medals, locked, study=()):
     import math
     passed = set()
     for row in medals:
@@ -5566,7 +5609,7 @@ def cm_geometry_plan_allowed(menus, medals, locked):
         if todo:
             exam = todo[0]
             break
-    return {mid for mid in ids if mid.startswith(('geometry.grade.', 'geometry.grade_mix.', 'geometry.level.'))} | ({exam} if exam else set())
+    return {mid for mid in ids if mid.startswith(('geometry.grade.', 'geometry.grade_mix.', 'geometry.level.'))} | ({exam} if exam else set()) | set(study)
 
 
 def cm_track_gate_locked(menus, analysis, focus=()):
@@ -5901,7 +5944,8 @@ def cm_build_daily_plan(candidates, remaining_ms, today_counts, subject_spent_ms
         options = {0: ((0, 0, 0.0), [])}
         for candidate, units, completed in sorted(grouped[subject], key=lambda row: row[0]['key']):
             kuku = prefer_kuku and candidate['menu_id'] in CM_SOROBAN_KUKU_MENUS
-            focus = int(bool(candidate.get('focused')) and completed == 0)
+            # daily_mix（検定を学ぶの今日の1つ）は、重点の単元より先に1枠とる。
+            focus = (2 if candidate.get('daily_mix') else int(bool(candidate.get('focused')))) if completed == 0 else 0
             for used, (value, path) in list(options.items()):
                 bonus = 0.0
                 for count in range(1, min(3 - completed, (capacity - used) // units) + 1):
@@ -7684,6 +7728,11 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         locked |= {k for k in cm_geometry_grade_locked(catalog, all_medals, graduation_states) if k not in required}
         # 算数「数検検定」：学年別チャレンジの進み具合で開いていない級は出さない。
         locked |= {k for k in cm_geometry_exam_locked(catalog, all_medals, graduation_states) if k not in required}
+        # 算数「検定を学ぶ」：まだ開いていない級は出さない。
+        study_locked, study_todo = cm_geometry_study_state(catalog, all_medals, graduation_states)
+        locked |= {k for k in study_locked if k not in required}
+    else:
+        study_todo = []
     cm_record_plan_unlocks(profile, graduation_states, menus, analysis,
                            {target: current for current, targets in next_targets.items() for target in targets
                             if target[0] in CM_UNLOCK_SOURCES and target not in locked})
@@ -7695,7 +7744,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     skipped = graduated | required | paused  # Required units are added separately below.
     selectable_menus = [menu for menu in ordinary_menus if (menu['source_app'], menu['menu_id']) not in locked]
     # 算数は学年別チャレンジ・図形チャレンジを中心に、数検検定は進み具合に合う1つだけ（必須・重点は別に出る）。
-    geometry_allowed = cm_geometry_plan_allowed(selectable_menus, all_medals, locked)
+    geometry_allowed = cm_geometry_plan_allowed(selectable_menus, all_medals, locked, study_todo)
     selectable_menus = [menu for menu in selectable_menus if menu['source_app'] != 'geometry' or menu['menu_id'] in geometry_allowed
                         or (menu['source_app'], menu['menu_id']) in focus]
     candidates = [candidate for candidate in cm_plan_candidates(selectable_menus, analysis, today, focus - graduated, hold=required)
@@ -7708,6 +7757,14 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         candidate['duration_ms'] = cm_min_unit_duration(candidate['source_app'], candidate['duration_ms'])
         if candidate['key'][:2] in next_keys and candidate['key'][:2] not in graduated:
             candidate['reason'] = '次の級に挑戦'
+
+    # 算数「検定を学ぶ」は1日1つ必ずまぜる（重点の単元が多くても、そのうちの1枠に入れる）。その日のリストにもうあれば足さない。
+    study_id = lambda mid: str(mid).startswith('geometry.study.')
+    if not any(study_id(item.get('menu_id')) for item in old.get('items', [])) and not any(study_id(mid) for _, mid in required):
+        study = sorted((c for c in candidates if c['menu_id'] in study_todo),
+                       key=lambda c: (not c.get('focused'), study_todo.index(c['menu_id'])))
+        if study:
+            study[0]['daily_mix'] = True
 
     created = old.get('generated_at') or now
     day_start = datetime.combine(today, datetime.min.time(), TOKYO).isoformat()
