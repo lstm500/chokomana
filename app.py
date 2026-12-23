@@ -3712,7 +3712,100 @@ def cm_launch_connection_hints(apps):
                    for origin in sorted(origins))
 
 
-def home_cards_html(apps: list[dict]) -> str:
+# ---- 1日のチャレンジ回数の上限（2026-12-24）----
+# みまもりの「分析・管理 → きょう やること」で決めた上限に達したら、学習アプリへ移る部分をふさぐ。
+# 数えるのは今日（日本時間）始めた回（途中でやめた回も含む。説明を見るだけの回は含まない）。
+# 管理用PINで、決めた回数分だけ増やせる。回数を読めないときは、学習を止めないようにふさがない。
+CM_DAILY_LIMIT_CACHE_SECONDS = 15
+
+
+def cm_daily_limit(*, refresh=False):
+    """{'limit','add','extra','used','remaining'}。上限なし・読めないときは None。"""
+    profile, day = st.session_state.get('cm_profile'), now_jst().date().isoformat()
+    if not profile:
+        return None
+    cached = st.session_state.get('cm_daily_limit') or {}
+    same = cached.get('key') == (profile, day)
+    if same and not refresh and time.time() - cached['at'] < CM_DAILY_LIMIT_CACHE_SECONDS:
+        return cached['data']
+    try:
+        data = cm_account_request('POST', '/rpc/cm_daily_limit_status', {'p_profile': profile})
+        if not isinstance(data, dict):
+            raise RuntimeError('invalid daily limit')
+    except RuntimeError as exc:
+        cm_diag_record('operation', 'cm_daily_limit', status='error', error=exc)
+        data = cached['data'] if same else None
+        st.session_state['cm_daily_limit'] = {'key': (profile, day), 'at': time.time(), 'data': data}
+        return data
+    data = data if type(data.get('remaining')) is int else None
+    st.session_state['cm_daily_limit'] = {'key': (profile, day), 'at': time.time(), 'data': data}
+    return data
+
+
+def cm_daily_limit_reached(status):
+    return bool(status) and status['remaining'] <= 0
+
+
+def cm_daily_limit_banner_html(status):
+    if not status:
+        return ''
+    left = status['remaining']
+    tone = 'end' if left <= 0 else 'few' if left <= 3 else 'ok'
+    return ('<style>.cm-limit-count{margin:4px 0 12px;padding:10px 14px;border-radius:16px;border:2px solid #9cc8b8;background:#eef8f3;color:#1f5a4b;'
+            'text-align:center;font-weight:800;font-size:clamp(15px,4.2vw,19px);line-height:1.9}'
+            '.cm-limit-count strong{font-size:1.9em;line-height:1.2;margin:0 .12em;font-variant-numeric:tabular-nums}'
+            '.cm-limit-count rt{font-size:.5em}.cm-limit-few{border-color:#e9b25c;background:#fff6e2;color:#7a4a00}'
+            '.cm-limit-end{border-color:#d9a3a0;background:#fdf0ef;color:#8a3530}</style>'
+            f'<div class="cm-limit-count cm-limit-{tone}" role="status">'
+            '<ruby>今日<rt>きょう</rt></ruby>のチャレンジ<ruby>回数<rt>かいすう</rt></ruby>は、'
+            '<span style="display:inline-block">あと<ruby>残<rt>のこ</rt></ruby>り<ruby>最大<rt>さいだい</rt></ruby>'
+            f'<strong>{left}</strong><ruby>回<rt>かい</rt></ruby></span></div>')
+
+
+def cm_daily_limit_cover_html(cards, status):
+    """学習アプリへ移るカードの全面に「今日の制限に達しました」を重ねる。下のカードにはリンクを入れない。"""
+    return ('<style>.cm-limit-cover{position:relative;min-height:250px}'
+            '.cm-limit-cover>[aria-hidden]{filter:grayscale(1);opacity:.28;pointer-events:none;user-select:none}'
+            '.cm-limit-panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;'
+            'padding:14px;border:3px solid #d9a3a0;border-radius:20px;background:rgba(255,250,246,.93);color:#7c2f2a;text-align:center;font-weight:800}'
+            '.cm-limit-panel b{font-size:clamp(21px,6.2vw,34px);line-height:1.9}.cm-limit-panel span{font-size:clamp(14px,4vw,18px);line-height:2;color:#5b4a3e}'
+            '.cm-limit-panel rt{font-size:.5em}</style>'
+            f'<div class="cm-limit-cover"><div aria-hidden="true">{cards}</div><div class="cm-limit-panel" role="alert">'
+            '<div style="font-size:44px;line-height:1.1" aria-hidden="true">🌸</div>'
+            '<b><ruby>今日<rt>きょう</rt></ruby>の<ruby>制限<rt>せいげん</rt></ruby>に<ruby>達<rt>たっ</rt></ruby>しました</b>'
+            f'<span>{status["used"]}<ruby>回<rt>かい</rt></ruby>チャレンジしたよ。よくがんばったね！<br>つづきは、また<ruby>明日<rt>あした</rt></ruby>。</span>'
+            '</div></div>')
+
+
+def render_daily_limit_unlock(status):
+    from uuid import uuid4
+    profile, add = st.session_state.get('cm_profile'), status['add']
+    with st.expander(f'保護者の方へ（あと{add}回 増やす）'):
+        st.caption(f'みまもりの管理用PIN（数字6桁）を入力すると、今日だけ{add}回分増やせます。')
+        with st.form('cm_daily_limit_form', clear_on_submit=True):
+            pin = st.text_input('管理用PIN', type='password', max_chars=6, key='cm_daily_limit_pin')
+            submitted = st.form_submit_button(f'PINで{add}回 増やす')
+        if not submitted:
+            return
+        try:
+            cm_verify_watch_pin(profile, pin.strip())
+            data = cm_account_request('POST', '/rpc/cm_daily_limit_unlock', {
+                'p_profile': profile, 'p_request': str(uuid4()), 'p_source': 'hub'})
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        except RuntimeError as exc:
+            cm_diag_record('operation', 'cm_daily_limit_unlock', status='error', error=exc)
+            cm_daily_limit(refresh=True)
+            st.error('増やせたか確認できませんでした。通信状態を確認して、もう一度お試しください。')
+            return
+        st.session_state['cm_daily_limit'] = {
+            'key': (profile, now_jst().date().isoformat()), 'at': time.time(),
+            'data': data if isinstance(data, dict) and type(data.get('remaining')) is int else None}
+        st.rerun(scope='app')
+
+
+def home_cards_html(apps: list[dict], *, closed=False) -> str:
     """One native anchor per subject, kept side-by-side at phone widths."""
     labels = {"kotoba": "こくご", "soroban": "そろばん", "geometry": "さんすう", "english": "えいご", "moji": "もじ", "reading": "どくしょ", "geography": "しゃかい・ちり"}
     icons = {
@@ -3725,7 +3818,7 @@ def home_cards_html(apps: list[dict]) -> str:
     icons['geography'] = '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="m9 18 14-5 16 5 16-5v34l-16 5-16-5-14 5zM23 13v34m16-29v34" stroke="currentColor" stroke-width="3" stroke-linejoin="round" fill="none"/><circle cx="39" cy="29" r="4" fill="currentColor"/></svg>'
     icons['english'] = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="10" width="54" height="44" rx="12" fill="currentColor" opacity=".14"/><path d="M13 45 23 20l10 25M17 36h12M39 21v24h7c10 0 10-12 0-12h-7m0-12h6c9 0 9 12 0 12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
     try:
-        links = cm_prepare_launch_links(apps)
+        links = {} if closed else cm_prepare_launch_links(apps)
     except (RuntimeError, ValueError):
         # A failed batch is not followed by three more sequential network retries.
         links = {}
@@ -3740,6 +3833,9 @@ def home_cards_html(apps: list[dict]) -> str:
         link = links.get(app_id) if app["ready"] else None
         action = "あそぶ"
         aria_label = f'{app["title"]}を別タブで開く'
+        if closed:
+            cards.append(f'<div class="cm-subject cm-subject-{html.escape(app_id)}">{body}<span class="cm-subject-go">あそぶ</span></div>')
+            continue
         if not link and app_id == "geography" and app["ready"] and _valid_https_url(app["url"]):
             link = app["url"]
             action = "れんけいなしで あそぶ"
@@ -3753,6 +3849,8 @@ def home_cards_html(apps: list[dict]) -> str:
             continue
         cards.append(f'<div class="cm-subject cm-subject-{html.escape(app_id)} cm-subject-disabled" '
                      f'aria-disabled="true">{body}<span class="cm-subject-go">じゅんび中</span></div>')
+    if closed:
+        return '<div class="cm-subject-grid">' + "".join(cards) + '</div>'
     return cm_launch_connection_hints(apps) + '<div class="cm-subject-grid">' + "".join(cards) + '</div>'
 
 
@@ -3903,7 +4001,15 @@ def render_home(apps: list[dict]) -> None:
                 st.rerun()
     @st.fragment(run_every=60)
     def launch_cards():
-        st.markdown(home_cards_html(apps), unsafe_allow_html=True)
+        status = cm_daily_limit()
+        st.session_state['cm_daily_limit_shown'] = status and status['remaining']
+        if status:
+            st.markdown(cm_daily_limit_banner_html(status), unsafe_allow_html=True)
+        if cm_daily_limit_reached(status):
+            st.markdown(cm_daily_limit_cover_html(home_cards_html(apps, closed=True), status), unsafe_allow_html=True)
+            render_daily_limit_unlock(status)
+        else:
+            st.markdown(home_cards_html(apps), unsafe_allow_html=True)
         cm_diag_mark_ready()
     launch_cards()
     # 学習タブから戻ったときは tab_visible で即時更新されるため、定期更新は30秒→120秒ごとで足りる。
@@ -3915,12 +4021,17 @@ def render_home(apps: list[dict]) -> None:
             cm_diag_record('operation', 'cm_plan_return_bridge', status='error', error=exc)
             event = None
         began = time.perf_counter()
+        cm_daily_limit(refresh=bool(event))
         render_daily_plan(apps, event)
         cm_diag_mark_ready()
         if event:
             cm_diag_record('render', 'cm_plan_return_render',
                            trace_id=event['id'], stage=event['reason'],
                            duration_ms=(time.perf_counter()-began)*1000)
+        # 残り回数が変わっていたら、上のカウントダウンと学習アプリのカードも描き直す。
+        status = cm_daily_limit()
+        if (status and status['remaining']) != st.session_state.get('cm_daily_limit_shown'):
+            st.rerun(scope='app')
     daily_assignments()
     with st.container(border=True, key="home_progress"):
         st.markdown('<div class="cm-progress-heading"><span>✦</span>きょうの がんばり</div>', unsafe_allow_html=True)
@@ -8632,7 +8743,7 @@ def cm_minutes(ms):
     return f'{max(0,ms)/60000:.1f}'.rstrip('0').rstrip('.')
 
 
-def cm_plan_items_html(items, links=None):
+def cm_plan_items_html(items, links=None, *, closed=False):
     links=links or {};parts=[];detail_parts=[]
     try:
         cm_support_prefetch({
@@ -8664,6 +8775,8 @@ def cm_plan_items_html(items, links=None):
             action='<a class="cm-plan-launch'+(' cm-plan-retry' if retry else '')+'" data-menu="'+html.escape(item['menu_id'],quote=True)+'" data-source="'+html.escape(item['source_app'])+'" aria-label="'+source+'・'+label+'を'+button_label+'" href="'+html.escape(links[item['plan_item_id']],quote=True)+'" target="_blank" rel="noopener noreferrer">'+button_label+('' if retry else ' <span aria-hidden="true">↗</span>')+'</a>'
         elif done:
             action=''
+        elif closed:
+            action='<span class="cm-plan-postponed"><ruby>今日<rt>きょう</rt></ruby>の<ruby>制限<rt>せいげん</rt></ruby>に<br><ruby>達<rt>たっ</rt></ruby>しました</span>'
         else:
             action='<span class="cm-plan-postponed">接続を確認して<br>更新してください</span>'
         progress=f'{count}／{total}回' if count else f'全{total}回'
@@ -8930,14 +9043,15 @@ def render_daily_plan(apps, return_event=None):
                 cm_check_plan_complete(profile, day)
                 cm_show_plan_complete(profile)
         if visible_items:
+            closed=cm_daily_limit_reached(cm_daily_limit())
             try:
-                links=cm_plan_launch_links(visible_items,apps)
+                links={} if closed else cm_plan_launch_links(visible_items,apps)
             except (RuntimeError,ValueError):
                 links={}
                 cm_error('単元の起動リンクを作れませんでした。もう一度更新してください。')
             st.markdown(cm_plan_items_html(visible_items, {
                 key: cm_with_speech_speed(link) for key, link in links.items()
-            }), unsafe_allow_html=True)
+            }, closed=closed), unsafe_allow_html=True)
             gold = cm_gold_appeal_rows(
                 {**medal, 'source_app': item['source_app'], 'category_label': item.get('label') or item['menu_id']}
                 for item in visible_items for medal in item.get('medals', ())
