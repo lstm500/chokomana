@@ -2688,6 +2688,9 @@ CM_TRAIN_STYLE = """<style>
   background:#b62318;color:#fff;font-size:.74rem;font-weight:850;line-height:1.2;letter-spacing:.04em}
 .cm-train-prize-visual .cm-train-new-badge{position:absolute;top:.22rem;left:50%;transform:translateX(-50%);
   font-size:clamp(1.15rem,5vw,1.55rem);border:2px solid #fff;box-shadow:0 2px 7px #53261f45}
+.cm-train-prize-many{display:grid;grid-template-columns:repeat(auto-fit,minmax(6.5rem,1fr));gap:8px;
+  max-height:calc(100dvh - 11rem);overflow-y:auto}
+.cm-train-prize-many .cm-train-prize-visual{width:min(100%,30vh)}
 .cm-train-prize-name{font-size:clamp(1rem,4.1vw,1.28rem);font-weight:800}
 .cm-train-prize-series{font-size:.95rem;margin-top:1px}
 .cm-train-collection{
@@ -2757,33 +2760,47 @@ def cm_train_reel_cell(train=None, *, icons=CM_TRAIN_REPRESENTATIVES, matched=Fa
     return f'<div class="cm-train-cell{state}">{face}</div>'
 
 
-def cm_train_prize_popup(train, *, is_new=False):
-    line, series, artwork = CM_TRAIN_SYMBOLS[train]
-    destination, feature = CM_TRAIN_DETAILS[train]
-    badge = '<span class="cm-train-new-badge" aria-label="はじめてゲット">NEW</span>' if is_new else ''
+def cm_train_prizes(result):
+    """Prizes of one finished spin: one train for each winning line."""
+    if len((result or {}).get("board") or ()) != 9:
+        return ()
+    prizes = result.get("prize_trains") or [result.get("prize_train")]
+    return tuple(train for train in prizes if train in CM_TRAIN_SYMBOLS)
+
+
+def cm_train_prize_popup(trains, *, new_trains=()):
+    items = []
+    for train in trains:
+        line, series, artwork = CM_TRAIN_SYMBOLS[train]
+        destination, feature = CM_TRAIN_DETAILS[train]
+        badge = '<span class="cm-train-new-badge" aria-label="はじめてゲット">NEW</span>' if train in new_trains else ''
+        items.append(
+            f'<div><div class="cm-train-prize-visual">{badge}'
+            f'<img class="cm-train-prize-image" src="data:image/webp;base64,{artwork}" alt="" /></div>'
+            f'<div class="cm-train-prize-name">{html.escape(line)}</div>'
+            f'<div class="cm-train-prize-series">{html.escape(series)}</div>'
+            f'<div class="cm-train-feature">{html.escape(feature)}<br />{html.escape(destination)}</div></div>')
+    many = len(items) > 1
+    headline = f'メダルが {len(items)}つ あたったよ！' if many else 'このメダルが あたったよ！'
     return (
         '<details class="cm-train-prize" open="open">'
         '<summary class="cm-train-prize-summary">とじる</summary>'
         '<div role="status" aria-live="polite">'
-        '<div class="cm-train-prize-headline">このメダルが あたったよ！</div>'
-        f'<div class="cm-train-prize-visual">{badge}'
-        f'<img class="cm-train-prize-image" src="data:image/webp;base64,{artwork}" alt="" /></div>'
-        f'<div class="cm-train-prize-name">{html.escape(line)}</div>'
-        f'<div class="cm-train-prize-series">{html.escape(series)}</div>'
-        f'<div class="cm-train-feature">{html.escape(feature)}<br />{html.escape(destination)}</div>'
+        f'<div class="cm-train-prize-headline">{headline}</div>'
+        f'<div class="cm-train-prize-list{" cm-train-prize-many" if many else ""}">{"".join(items)}</div>'
         '</div></details>'
     )
 
 
-def cm_train_board(result, animate=False, *, spinning=False, is_new=False):
+def cm_train_board(result, animate=False, *, spinning=False, new_trains=()):
     board = (result or {}).get("board") or []
     complete = len(board) == 9
     animate = animate and complete
     winning = set()
-    prize = result.get("prize_train") if complete else None
+    prizes = cm_train_prizes(result)
     if complete:
         winning = {index - 1 for line in result.get("winning_lines", ()) for index in CM_TRAIN_LINES.get(line, ())}
-        message = "当たり！" if prize else "ざんねん。"
+        message = "当たり！" if result.get("prize_train") else "ざんねん。"
     else:
         message = "くるくる まわっているよ…" if spinning else "メダルをえらんで まわそう"
 
@@ -2793,7 +2810,8 @@ def cm_train_board(result, animate=False, *, spinning=False, is_new=False):
         from random import Random
         rng = Random(str(result.get("request_id") or board) if complete else None)
         for route, events in CM_TRAIN_EVENT_ICONS.items():
-            icons[route] = prize if prize in events else rng.choice((icons[route], *events))
+            drawn = rng.choice((icons[route], *events))
+            icons[route] = next((prize for prize in prizes if prize in events), drawn)
     train_keys = tuple(icons.values())
     windows = []
     for column, (stop, rounds) in enumerate(zip(CM_TRAIN_REEL_STOPS, CM_TRAIN_REEL_ROUNDS)):
@@ -2818,7 +2836,7 @@ def cm_train_board(result, animate=False, *, spinning=False, is_new=False):
         for line, key in icons.items()
     ) if complete or spinning else ""
     motion = " cm-train-reveal" if animate else " cm-train-spinning" if spinning else ""
-    popup = cm_train_prize_popup(prize, is_new=is_new) if animate and prize in CM_TRAIN_SYMBOLS else ""
+    popup = cm_train_prize_popup(prizes, new_trains=new_trains) if animate and prizes else ""
     return (f'<section class="cm-train-machine{motion}" aria-label="電車ルーレット" '
             f'style="--finish:{CM_TRAIN_REEL_STOPS[-1]}ms;{artwork}">'
             f'<div class="cm-train-grid">{"".join(windows)}</div>'
@@ -2898,7 +2916,7 @@ def cm_train_card_highlight(owned, *, before=False):
     return style
 
 
-def cm_train_collection(collection, pending_prize=None, *, recent_new=None):
+def cm_train_collection(collection, pending_prizes=(), *, recent_new=None):
     recent_new = recent_new or {}
     cards = []
     already_owned = False
@@ -2906,7 +2924,7 @@ def cm_train_collection(collection, pending_prize=None, *, recent_new=None):
         owned = int(collection.get(train, 0))
         if owned <= 0:
             continue
-        pending = train == pending_prize
+        pending = train in pending_prizes
         already_owned = already_owned or not pending or owned > 1
         state = " cm-train-card-new" if pending and owned == 1 else ""
         count = f"{owned}まい"
@@ -2997,18 +3015,14 @@ def render_train_roulette(profile):
     new_result = spin if spin and spin["status"] == "ok" else None
     collection = overview.get("collection", {})
     recent_new = cm_train_recent_new(overview)
-    pending_prize = (new_result or {}).get("prize_train")
-    if len((new_result or {}).get("board") or ()) != 9 or pending_prize not in CM_TRAIN_SYMBOLS:
-        pending_prize = None
-    is_new = False
-    if pending_prize:
-        if "new_trains" in overview:
-            first_win = recent_new.get(pending_prize)
-            is_new = bool(first_win and first_win[0] == new_result.get("request_id"))
-        else:
-            # Older database versions still identify an unambiguous first win at reveal.
-            is_new = collection.get(pending_prize) == 1
-    board_slot.html(cm_train_board(new_result or overview.get("latest"), bool(new_result), is_new=is_new))
+    pending_prizes = cm_train_prizes(new_result)
+    if "new_trains" in overview:
+        new_trains = {train for train in pending_prizes
+                      if train in recent_new and recent_new[train][0] == new_result.get("request_id")}
+    else:
+        # Older database versions still identify an unambiguous first win at reveal.
+        new_trains = {train for train in pending_prizes if collection.get(train) == 1}
+    board_slot.html(cm_train_board(new_result or overview.get("latest"), bool(new_result), new_trains=new_trains))
     if notice:
         st.info(notice)
     balances = overview.get("balances", {})
@@ -3029,7 +3043,7 @@ def render_train_roulette(profile):
                               args=(profile, grade))
                     st.caption(f"1枚で{rounds}回 · {lines}")
     st.subheader("電車コレクション")
-    cm_train_collection(collection, pending_prize, recent_new=recent_new)
+    cm_train_collection(collection, pending_prizes, recent_new=recent_new)
 
 
 def cm_mimamori_url() -> str:
