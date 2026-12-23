@@ -7919,6 +7919,35 @@ def cm_required_menus(states):
     return required
 
 
+def cm_later_menus(states, today):
+    """みまもりの「時期尚早」の単元（期限の日になったら自動で外れる。修了認定済みは除く）。"""
+    later = set()
+    for row in states:
+        items = row.get('items') or {}
+        for key, item in items.items():
+            record = (item or {}).get('record')
+            if not key.startswith('later:') or not isinstance(record, dict) or str(record.get('until') or '') <= today.isoformat():
+                continue
+            menu_id = key[len('later:'):]
+            if not isinstance((items.get('unit:' + menu_id) or {}).get('record'), dict):
+                later.add((row['source_app'], menu_id))
+    return later
+
+
+def cm_later_harder(menus, later, stats, keep):
+    """時期尚早の単元より先の級で、まだ身についていないもの（難しいほうを代わりに出さないため）。"""
+    by_id = {(menu['source_app'], menu['menu_id']): menu for menu in menus}
+    seen, todo = set(later), list(later)
+    while todo:
+        source, menu_id = todo.pop()
+        for next_id in by_id.get((source, menu_id), {}).get('next_menu_ids') or []:
+            if (source, next_id) not in seen:
+                seen.add((source, next_id))
+                todo.append((source, next_id))
+    return {key for key in seen - later - keep
+            if key in by_id and not (stats.get((*key, by_id[key]['content_version'])) or {}).get('mastered')}
+
+
 def cm_focus_fingerprint(focus):
     return hashlib.sha256(json.dumps(sorted(focus)).encode()).hexdigest() if focus else ''
 
@@ -8167,6 +8196,7 @@ def cm_review_select(profile, today, states):
     blocked = {key[5:] for row in states if row['source_app'] == 'soroban'
                for key, item in (row.get('items') or {}).items()
                if key.startswith('unit:') and isinstance((item or {}).get('record'), dict)}
+    blocked |= {menu_id for source, menu_id in cm_later_menus(states, today) if source == 'soroban'}
     route = '/rest/v1/chokomana_learning_events'
     recent = (today - timedelta(days=30)).isoformat()
     past, responses, ends = cm_parallel_reads(
@@ -8309,8 +8339,10 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         geography_locked = cm_geography_locked_menus(*geography_lock_data, graduation_states)
     # 鍵のかかった級（まだアプリで選べない単元）は、今日やることに選ばない。
     locked = {('geometry', menu_id) for menu_id in geometry_locked} | {('geography', menu_id) for menu_id in geography_locked}
-    focus = cm_focused_menus(graduation_states)
-    required = cm_required_menus(graduation_states)
+    # 「時期尚早」の単元は、期限まで出さない（重点・必須の設定が残っていても、期間中はお休み）。
+    later = cm_later_menus(graduation_states, today)
+    focus = cm_focused_menus(graduation_states) - later
+    required = cm_required_menus(graduation_states) - later
     selection_context = {
         'planner_version': CM_PLANNER_VERSION, 'balance': balance, 'ready': sorted(ready),
         'age': age, 'minutes_per_year': minutes_per_age, 'graduation': cm_graduation_fingerprint(graduation_states),
@@ -8326,6 +8358,9 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     saved_payload = previous['payload'] if previous else {}
     review_known = 'soroban_review' in saved_payload
     review = saved_payload.get('soroban_review')
+    review_paused = bool(review and not review.get('result') and ('soroban', review.get('menu_id')) in later)
+    if review_paused:
+        review = None
     if review_enabled and not review_known:
         try:
             review = cm_review_select(profile, today, graduation_states)
@@ -8365,7 +8400,9 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             all_medals = [row for row in all_medals if row.get('source_app') != 'geography'] + geography['medals']
     ordinary_menus = cm_plan_menus(catalog, age)
     # 「次の級へ」：次の級は年齢の範囲外でも選べるようにし、重点と同じ扱いにする。
-    next_targets = cm_next_targets(catalog, cm_next_menus(graduation_states))
+    next_targets = cm_next_targets(catalog, cm_next_menus(graduation_states) - later)
+    next_targets = {current: [t for t in targets if t not in later] for current, targets in next_targets.items()
+                    if any(t not in later for t in targets)}
     next_keys = {t for targets in next_targets.values() for t in targets}
     if next_keys:
         known = {(menu['source_app'], menu['menu_id']) for menu in ordinary_menus}
@@ -8379,6 +8416,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     graduated = cm_graduated_menus(ordinary_menus, graduation_states)
     stamps = [row for row in all_medals if row.get('study_date') == today.isoformat()]
     old = previous['payload'] if previous else {}
+    if review_paused:
+        old = {**old, 'soroban_review': None}
     analysis = cm_medal_progress(cm_plan_analyze(events, menus, profile, today),
                                  all_medals, menus, events, profile, today)
     extras = analysis.get('legacy_medal_ms_by_source', {})
@@ -8412,8 +8451,12 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
               if current not in required and cm_next_trial_passed(targets, all_medals, events)}
     kuku_ready = cm_soroban_kuku_ready(menus, analysis)
     enabled_sources = {source for source in ready - excluded_sources if balance[CM_SOURCE_SUBJECT[source]] > 0}
-    skipped = graduated | required | paused  # Required units are added separately below.
-    selectable_menus = [menu for menu in ordinary_menus if (menu['source_app'], menu['menu_id']) not in locked]
+    if later:
+        later = later | cm_later_harder(menus, later, analysis['stats'], focus | required | graduated)
+    skipped = graduated | required | paused | later  # Required units are added separately below.
+    # 時期尚早は、同じ系統のやさしい単元が代わりに選ばれるように先に外す。英語は鍵の判定に使うので、候補を作ったあとで外す。
+    selectable_menus = [menu for menu in ordinary_menus if (menu['source_app'], menu['menu_id']) not in locked
+                        and (menu['source_app'] == 'english' or (menu['source_app'], menu['menu_id']) not in later)]
     # 算数は学年別チャレンジ・図形チャレンジを中心に、数検検定は進み具合に合う1つだけ（必須・重点は別に出る）。
     geometry_allowed = cm_geometry_plan_allowed(selectable_menus, all_medals, locked, study_todo)
     selectable_menus = [menu for menu in selectable_menus if menu['source_app'] != 'geometry' or menu['menu_id'] in geometry_allowed
@@ -8422,7 +8465,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
                   if candidate['source_app'] in enabled_sources and candidate['key'][:2] not in skipped]
     candidates += [candidate for candidate in cm_graduated_check_candidates(
                        selectable_menus, analysis, today, graduated, cm_graduated_dates(graduation_states))
-                   if candidate['source_app'] in enabled_sources and candidate['key'][:2] not in required]
+                   if candidate['source_app'] in enabled_sources and candidate['key'][:2] not in required | later]
     check_keys = {candidate['key'] for candidate in candidates if candidate.get('graduated_check')}
     for candidate in candidates:
         candidate['duration_ms'] = cm_min_unit_duration(candidate['source_app'], candidate['duration_ms'])
