@@ -3608,6 +3608,8 @@ def render_train_roulette(profile):
                   args=(profile, None, overview["latest"]["request_id"]))
     else:
         st.caption("メダル1まいで まわせる かいすうと、あたりの ラインだよ。")
+        if safe_int(overview.get("gold_locked")) > 0:
+            st.caption(f"🔒 金メダル{overview['gold_locked']}枚は、回数を ふやす 申請中なので つかえません。")
         with st.container(key="cm_train_buttons"):
             cols = st.columns(len(CM_TRAIN_RULES), gap="small")
             for col, (grade, (rounds, lines)) in zip(cols, CM_TRAIN_RULES.items()):
@@ -3756,7 +3758,7 @@ def cm_launch_connection_hints(apps):
 # ---- 1日のチャレンジ回数の上限（2026-12-24）----
 # みまもりの「分析・管理 → きょう やること」で決めた上限に達したら、学習アプリへ移る部分をふさぐ。
 # 数えるのは今日（日本時間）始めた回（途中でやめた回も含む。説明を見るだけの回は含まない）。
-# 使える金メダルを1枚払い、管理用PINを入れたときだけ、決めた回数分増やせる。回数を読めないときは、学習を止めないようにふさがない。
+# お子さんが金メダル1枚で申請し、保護者がみまもりで解除すると、決めた回数分増える。申請中の金メダルは使えず、解除しなければ戻る。回数を読めないときは、学習を止めないようにふさがない。
 CM_DAILY_LIMIT_CACHE_SECONDS = 15
 
 
@@ -3803,66 +3805,81 @@ def cm_daily_limit_banner_html(status):
             f'<strong>{left}</strong><ruby>回<rt>かい</rt></ruby></span></div>')
 
 
-def cm_daily_limit_cover_html(cards, status):
-    """学習アプリへ移るカードの全面に「今日の制限に達しました」を重ねる。下のカードにはリンクを入れない。
+CM_DAILY_LIMIT_COVER_STYLE = """<style>
+.st-key-cm_limit_cover{display:grid!important;grid-template-columns:minmax(0,1fr);border:3px solid #d9a3a0;border-radius:20px;
+  background:#fffaf6;overflow:hidden;min-height:250px}
+.st-key-cm_limit_cover>*{grid-area:1/1;min-width:0;width:100%!important}
+.cm-limit-back{padding:10px;filter:grayscale(1);opacity:.07;pointer-events:none;user-select:none}
+.st-key-cm_limit_panel{position:relative;z-index:1;align-self:center;align-items:center;justify-content:center;padding:16px 14px 20px;gap:.6rem}
+.st-key-cm_limit_panel [data-testid=stMarkdownContainer]{margin-bottom:0}
+.cm-limit-text{text-align:center;font-weight:800;color:#5b4a3e;font-size:clamp(14px,4vw,18px);line-height:2}
+.cm-limit-text b{display:block;color:#7c2f2a;font-size:clamp(21px,6.2vw,34px);line-height:1.9}
+.cm-limit-text rt{font-size:.5em}
+.cm-limit-help{max-width:34rem;margin:6px auto 10px;padding:10px 14px;border:2px dashed #d9b48a;border-radius:14px;background:#fff6e2;
+  color:#5b4a3e;font-size:clamp(13px,3.7vw,16px);font-weight:700;line-height:2.1;text-align:center}
+.cm-limit-help rt{font-size:.55em}.cm-limit-help strong{color:#7a4a00}
+.st-key-cm_limit_panel .stButton{display:flex;justify-content:center}.st-key-cm_limit_panel .stButton button{min-height:48px;padding:.4rem 1.4rem}
+</style>"""
 
-    まちがえて途中でやめた回が重なって届くことが多いので、ほめる絵や言葉は出さない（2026-12-24）。
-    途中でやめた回があれば数え方と次の目標を伝え、なければ回数だけを伝える。
-    """
+
+def cm_daily_limit_note_html(status):
+    """まちがえて途中でやめた回が重なって届くことが多いので、ほめる絵や言葉は出さない（2026-12-24）。
+    途中でやめた回があれば数え方と次の目標を伝え、なければ回数だけを伝える。"""
     if safe_int(status.get('quit')) > 0:
         note = ('<ruby>途中<rt>とちゅう</rt></ruby>でやめた<ruby>回<rt>かい</rt></ruby>も、1<ruby>回<rt>かい</rt></ruby>に<ruby>数<rt>かぞ</rt></ruby>えます。<br>'
                 '<ruby>明日<rt>あした</rt></ruby>は、<ruby>間違<rt>まちが</rt></ruby>えても<ruby>最後<rt>さいご</rt></ruby>までやってみよう。')
     else:
         note = f'{status["used"]}<ruby>回<rt>かい</rt></ruby>チャレンジしました。<br>つづきは、また<ruby>明日<rt>あした</rt></ruby>。'
-    return ('<style>.cm-limit-cover{position:relative;min-height:250px}'
-            '.cm-limit-cover>[aria-hidden]{filter:grayscale(1);opacity:.28;pointer-events:none;user-select:none}'
-            '.cm-limit-panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;'
-            'padding:14px;border:3px solid #d9a3a0;border-radius:20px;background:rgba(255,250,246,.93);color:#7c2f2a;text-align:center;font-weight:800}'
-            '.cm-limit-panel b{font-size:clamp(21px,6.2vw,34px);line-height:1.9}.cm-limit-panel span{font-size:clamp(14px,4vw,18px);line-height:2;color:#5b4a3e}'
-            '.cm-limit-panel rt{font-size:.5em}</style>'
-            f'<div class="cm-limit-cover"><div aria-hidden="true">{cards}</div><div class="cm-limit-panel" role="alert">'
-            '<b><ruby>今日<rt>きょう</rt></ruby>の<ruby>制限<rt>せいげん</rt></ruby>に<ruby>達<rt>たっ</rt></ruby>しました</b>'
-            f'<span>{note}</span>'
-            '</div></div>')
+    return ('<div class="cm-limit-text" role="alert"><b><ruby>今日<rt>きょう</rt></ruby>の<ruby>制限<rt>せいげん</rt></ruby>に<ruby>達<rt>たっ</rt></ruby>しました</b>'
+            + note + '</div>')
 
 
-def render_daily_limit_unlock(status):
+def cm_daily_limit_help_html(status):
+    """申請の説明。申請前・返事待ち・解除されなかったとき・金メダルがないときで変える。"""
+    gold = '<ruby>金<rt>きん</rt></ruby>メダル'
+    apply = '<ruby>申請<rt>しんせい</rt></ruby>'
+    have = safe_int(status.get('gold'))
+    state = (status.get('request') or {}).get('status')
+    if state == 'pending':
+        text = (f'<strong>{apply}<ruby>中<rt>ちゅう</rt></ruby>です。</strong>おうちの<ruby>人<rt>ひと</rt></ruby>の<ruby>返事<rt>へんじ</rt></ruby>を<ruby>待<rt>ま</rt></ruby>っています。<br>'
+                f'{gold}1<ruby>枚<rt>まい</rt></ruby>は、<ruby>返事<rt>へんじ</rt></ruby>があるまで<ruby>使<rt>つか</rt></ruby>えません。')
+    else:
+        text = (f'<strong>{gold}1<ruby>枚<rt>まい</rt></ruby>で、あと{status["add"]}<ruby>回<rt>かい</rt></ruby>ふやす{apply}ができます。</strong><br>'
+                'おうちの<ruby>人<rt>ひと</rt></ruby>が<ruby>解除<rt>かいじょ</rt></ruby>したら、つづけられます。<br>'
+                f'<ruby>解除<rt>かいじょ</rt></ruby>しなかったら、{gold}は<ruby>戻<rt>もど</rt></ruby>ります。<br>')
+        if state == 'rejected':
+            text = f'<strong><ruby>今回<rt>こんかい</rt></ruby>は<ruby>解除<rt>かいじょ</rt></ruby>されませんでした。{gold}は<ruby>戻<rt>もど</rt></ruby>りました。</strong><br>' + text
+        text += (f'<ruby>使<rt>つか</rt></ruby>える{gold}：{have}<ruby>枚<rt>まい</rt></ruby>'
+                 + ('' if have else f'（{apply}できません）'))
+    return f'<div class="cm-limit-help" role="status">{text}</div>'
+
+
+def render_daily_limit_cover(cards, status):
+    """学習アプリへ移るカードの全面に「今日の制限に達しました」と申請ボタンを出す。下のカードにはリンクを入れない。"""
     from uuid import uuid4
-    profile, add = st.session_state.get('cm_profile'), status['add']
-    gold = safe_int(status.get('gold'))
-    with st.expander(f'金メダル1枚で、あと{add}回 増やす（保護者のPINが必要です）'):
-        st.caption(f'使える金メダルを1枚払い、保護者の方がみまもりの管理用PIN（数字6桁）を入力すると、今日だけ{add}回分増やせます。')
-        st.markdown(f'使える金メダル：**{gold}枚**')
-        if safe_int(status.get('quit')) > 0:
-            st.caption(f'今日の{status["used"]}回のうち、途中でやめたのは{status["quit"]}回です。')
-        if gold < 1:
-            st.info('使える金メダルがないため、今日は増やせません。')
-            return
-        with st.form('cm_daily_limit_form', clear_on_submit=True):
-            pin = st.text_input('管理用PIN', type='password', max_chars=6, key='cm_daily_limit_pin')
-            submitted = st.form_submit_button(f'金メダルを1枚払って {add}回 増やす')
-        if not submitted:
-            return
-        try:
-            cm_verify_watch_pin(profile, pin.strip())
-            data = cm_account_request('POST', '/rpc/cm_daily_limit_unlock', {
-                'p_profile': profile, 'p_request': str(uuid4()), 'p_source': 'hub'})
-        except ValueError as exc:
-            st.error(str(exc))
-            return
-        except RuntimeError as exc:
-            cm_diag_record('operation', 'cm_daily_limit_unlock', status='error', error=exc)
-            cm_daily_limit(refresh=True)
-            st.error('増やせたか確認できませんでした。通信状態を確認して、もう一度お試しください。')
-            return
-        if isinstance(data, dict) and data.get('unlock') == 'no_gold':
-            cm_daily_limit(refresh=True)
-            st.error('使える金メダルがないため、増やせませんでした。金メダルは減っていません。')
-            return
-        st.session_state['cm_daily_limit'] = {
-            'key': (profile, now_jst().date().isoformat()), 'at': time.time(),
-            'data': data if isinstance(data, dict) and type(data.get('remaining')) is int else None}
-        st.rerun(scope='app')
+    st.markdown(CM_DAILY_LIMIT_COVER_STYLE, unsafe_allow_html=True)
+    with st.container(key='cm_limit_cover'):
+        st.markdown(f'<div class="cm-limit-back" aria-hidden="true">{cards}</div>', unsafe_allow_html=True)
+        with st.container(key='cm_limit_panel'):
+            st.markdown(cm_daily_limit_note_html(status), unsafe_allow_html=True)
+            st.markdown(cm_daily_limit_help_html(status), unsafe_allow_html=True)
+            if (status.get('request') or {}).get('status') == 'pending':
+                if cm_button('返事をたしかめる', key='cm_limit_check'):
+                    cm_daily_limit(refresh=True)
+                    st.rerun(scope='app')
+            elif safe_int(status.get('gold')) > 0 and cm_button('金メダル1枚で 申請する', key='cm_limit_apply', type='primary'):
+                profile = st.session_state.get('cm_profile')
+                try:
+                    data = cm_account_request('POST', '/rpc/cm_daily_limit_request', {'p_profile': profile, 'p_request': str(uuid4())})
+                except RuntimeError as exc:
+                    cm_diag_record('operation', 'cm_daily_limit_request', status='error', error=exc)
+                    cm_daily_limit(refresh=True)
+                    st.error('申請できたか確認できませんでした。もう一度ためしてください。')
+                    return
+                st.session_state['cm_daily_limit'] = {
+                    'key': (profile, now_jst().date().isoformat()), 'at': time.time(),
+                    'data': data if isinstance(data, dict) and type(data.get('remaining')) is int else None}
+                st.rerun(scope='app')
 
 
 def home_cards_html(apps: list[dict], *, closed=False) -> str:
@@ -4059,15 +4076,21 @@ def render_home(apps: list[dict]) -> None:
             if cm_button("設定", key="cm_home_settings", use_container_width=True):
                 st.session_state.cm_page = "settings"
                 st.rerun()
-    @st.fragment(run_every=60)
+    # 申請の返事を待っているあいだは、こまめに確かめる。
+    waiting = ((cm_daily_limit() or {}).get('request') or {}).get('status') == 'pending'
+
+    @st.fragment(run_every=15 if waiting else 60)
     def launch_cards():
-        status = cm_daily_limit()
+        status, before = cm_daily_limit(), st.session_state.get('cm_daily_limit_shown')
+        if before is not None and before <= 0 and status and status['remaining'] > 0:
+            # 解除されたら、きょうやることのボタンも一緒に使えるようにする。
+            st.session_state['cm_daily_limit_shown'] = status['remaining']
+            st.rerun(scope='app')
         st.session_state['cm_daily_limit_shown'] = status and status['remaining']
         if status:
             st.markdown(cm_daily_limit_banner_html(status), unsafe_allow_html=True)
         if cm_daily_limit_reached(status):
-            st.markdown(cm_daily_limit_cover_html(home_cards_html(apps, closed=True), status), unsafe_allow_html=True)
-            render_daily_limit_unlock(status)
+            render_daily_limit_cover(home_cards_html(apps, closed=True), status)
         else:
             st.markdown(home_cards_html(apps), unsafe_allow_html=True)
         cm_diag_mark_ready()
