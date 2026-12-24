@@ -3756,7 +3756,7 @@ def cm_launch_connection_hints(apps):
 # ---- 1日のチャレンジ回数の上限（2026-12-24）----
 # みまもりの「分析・管理 → きょう やること」で決めた上限に達したら、学習アプリへ移る部分をふさぐ。
 # 数えるのは今日（日本時間）始めた回（途中でやめた回も含む。説明を見るだけの回は含まない）。
-# 管理用PINで、決めた回数分だけ増やせる。回数を読めないときは、学習を止めないようにふさがない。
+# 使える金メダルを1枚払い、管理用PINを入れたときだけ、決めた回数分増やせる。回数を読めないときは、学習を止めないようにふさがない。
 CM_DAILY_LIMIT_CACHE_SECONDS = 15
 
 
@@ -3829,13 +3829,18 @@ def cm_daily_limit_cover_html(cards, status):
 def render_daily_limit_unlock(status):
     from uuid import uuid4
     profile, add = st.session_state.get('cm_profile'), status['add']
-    with st.expander(f'保護者の方へ（あと{add}回 増やす）'):
-        st.caption(f'みまもりの管理用PIN（数字6桁）を入力すると、今日だけ{add}回分増やせます。')
+    gold = safe_int(status.get('gold'))
+    with st.expander(f'金メダル1枚で、あと{add}回 増やす（保護者のPINが必要です）'):
+        st.caption(f'使える金メダルを1枚払い、保護者の方がみまもりの管理用PIN（数字6桁）を入力すると、今日だけ{add}回分増やせます。')
+        st.markdown(f'使える金メダル：**{gold}枚**')
         if safe_int(status.get('quit')) > 0:
             st.caption(f'今日の{status["used"]}回のうち、途中でやめたのは{status["quit"]}回です。')
+        if gold < 1:
+            st.info('使える金メダルがないため、今日は増やせません。')
+            return
         with st.form('cm_daily_limit_form', clear_on_submit=True):
             pin = st.text_input('管理用PIN', type='password', max_chars=6, key='cm_daily_limit_pin')
-            submitted = st.form_submit_button(f'PINで{add}回 増やす')
+            submitted = st.form_submit_button(f'金メダルを1枚払って {add}回 増やす')
         if not submitted:
             return
         try:
@@ -3849,6 +3854,10 @@ def render_daily_limit_unlock(status):
             cm_diag_record('operation', 'cm_daily_limit_unlock', status='error', error=exc)
             cm_daily_limit(refresh=True)
             st.error('増やせたか確認できませんでした。通信状態を確認して、もう一度お試しください。')
+            return
+        if isinstance(data, dict) and data.get('unlock') == 'no_gold':
+            cm_daily_limit(refresh=True)
+            st.error('使える金メダルがないため、増やせませんでした。金メダルは減っていません。')
             return
         st.session_state['cm_daily_limit'] = {
             'key': (profile, now_jst().date().isoformat()), 'at': time.time(),
