@@ -5902,7 +5902,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-21-geometry-study'
+CM_PLANNER_VERSION = 'adaptive-22-focus-first'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -7158,6 +7158,70 @@ def cm_build_daily_plan(candidates, remaining_ms, today_counts, subject_spent_ms
     return ordered
 
 
+# 重点の単元は、教科の時間配分に合わせる前に先に入れる（必須は今までどおり、その前に毎日必ず1回）。
+CM_NEXT_TRIAL_EVERY_DAYS = 3        # 「次の級へ」は、この日数に1回、1つだけまぜる
+
+
+def cm_plan_reserve(candidates, taken, committed, target_ms, balance, stats, today, next_keys):
+    """重点の単元（と、ときどき「次の級へ」の1つ）を先に選ぶ。1つの単元は1回ずつ。
+    ・重点：アプリごとの時間の割り当てがうまるまで、しばらく解いていない単元から順に入れて、日ごとに回す。
+      それでも時間が余れば、重点のないアプリの分を残して、重点の単元を足す。
+    ・次の級へ：3日に1回、1つだけ。毎回ちがう単元を順番に出す。"""
+    from collections import defaultdict
+    apps = {c['source_app'] for c in candidates} | set(committed)
+    share = {}
+    for subject, (_, sources) in CM_SCHOOL_SUBJECTS.items():
+        active = [source for source in sources if source in apps]
+        for source in active:
+            share[source] = balance.get(subject, 0) / len(active)
+    total = sum(share.values())
+    if not total:
+        return []
+    committed = dict(committed)
+    # 単元ごとの、最後まで解いた日からの日数（途中でやめた回は数えない）。まだ解き終えていない単元はいちばん先。
+    last = {}
+    for key, row in stats.items():
+        day = (row.get('medals') or {}).get('last_day')
+        if day and (key[:2] not in last or day > last[key[:2]]):
+            last[key[:2]] = day
+    rest = lambda ident: (today - last[ident]).days if ident in last else 999
+    order = lambda c: (-rest(c['key'][:2]), -c['score'], c['key'])
+    chosen = []
+
+    def take(candidate):
+        chosen.append(candidate)
+        source = candidate['source_app']
+        committed[source] = committed.get(source, 0) + candidate['duration_ms']
+
+    trials = sorted((c for c in candidates if c['key'][:2] in next_keys and not c.get('focused') and c['key'] not in taken),
+                    key=lambda c: c['key'])
+    turn, off_day = divmod(today.toordinal(), CM_NEXT_TRIAL_EVERY_DAYS)
+    if trials and not off_day and not any(key[:2] in next_keys for key in taken) and min(map(rest, next_keys)) > 1:
+        trial = trials[turn % len(trials)]
+        if sum(committed.values()) + trial['duration_ms'] <= target_ms:
+            take(trial)
+    grouped = defaultdict(list)
+    for candidate in candidates:
+        if (candidate.get('focused') or candidate.get('daily_mix')) and candidate['key'] not in taken:
+            grouped[candidate['source_app']].append(candidate)
+    for source, rows in grouped.items():
+        limit = target_ms * share.get(source, 0) / total
+        # 検定を学ぶの今日の1つ（daily_mix）を先に、あとは重点を順に。割り当ての残りが1回分の半分以上あれば入れる。
+        for candidate in sorted(rows, key=lambda c: (not c.get('daily_mix'), *order(c))):
+            duration = candidate['duration_ms']
+            first = not any(c['source_app'] == source for c in chosen) and not any(key[0] == source for key in taken)
+            if (first or limit - committed.get(source, 0) >= duration / 2) and sum(committed.values()) + duration <= target_ms * 1.05:
+                take(candidate)
+    # 余った時間も重点を先に。重点のないアプリの割り当ては残しておく。
+    limit = lambda source: target_ms * share.get(source, 0) / total
+    kept = sum(max(0, limit(source) - committed.get(source, 0)) for source in share if source not in grouped)
+    left = [c for rows in grouped.values() for c in rows if c.get('focused') and c not in chosen]
+    for candidate in sorted(left, key=lambda c: (committed.get(c['source_app'], 0) - limit(c['source_app']), *order(c))):
+        if sum(committed.values()) + candidate['duration_ms'] <= target_ms - kept:
+            take(candidate)
+    return chosen
+
+
 def cm_plan_subject_time(events, menus, profile, today, total_ms):
     """Same measured/estimated accounting as the daily total, split by subject."""
     result={s:cm_plan_analyze([e for e in events if e['source_app']==s],
@@ -8357,7 +8421,7 @@ def cm_record_plan_unlocks(profile, states, menus, analysis, extra=None):
             cm_diag_record('operation', 'cm_record_plan_unlocks', status='error', error=exc)
 
 
-# みまもりの「次の級へ」：修了にはせず、次の級を開けて重点と同じ扱いで「今日やること」に出す。
+# みまもりの「次の級へ」：修了にはせず、次の級を開けて、ときどき「今日やること」にまぜる（重点ほど優先しない）。
 # 次の級の直近3回の平均正答率が50%以上になったら、今の級は「今日やること」に出さない（修了の記録はしない）。
 CM_NEXT_TRIAL_ROUNDS = 3
 CM_NEXT_TRIAL_RATE = 0.5
@@ -8900,7 +8964,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             events = [row for row in events if row.get('source_app') != 'geography'] + geography['events']
             all_medals = [row for row in all_medals if row.get('source_app') != 'geography'] + geography['medals']
     ordinary_menus = cm_plan_menus(catalog, age)
-    # 「次の級へ」：次の級は年齢の範囲外でも選べるようにし、重点と同じ扱いにする。
+    # 「次の級へ」：次の級は年齢の範囲外でも選べるようにする。優先するのは重点だけで、次の級は3日に1つまぜる程度。
+    priority = set(focus)
     next_targets = cm_next_targets(catalog, cm_next_menus(graduation_states) - later)
     next_targets = {current: [t for t in targets if t not in later] for current, targets in next_targets.items()
                     if any(t not in later for t in targets)}
@@ -8970,8 +9035,9 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     check_keys = {candidate['key'] for candidate in candidates if candidate.get('graduated_check')}
     for candidate in candidates:
         candidate['duration_ms'] = cm_min_unit_duration(candidate['source_app'], candidate['duration_ms'])
-        if candidate['key'][:2] in next_keys and candidate['key'][:2] not in graduated:
+        if candidate['key'][:2] in next_keys - priority and candidate['key'][:2] not in graduated:
             candidate['reason'] = '次の級に挑戦'
+            candidate['focused'] = False
 
     # 算数「検定を学ぶ」は1日1つ必ずまぜる（重点の単元が多くても、そのうちの1枠に入れる）。その日のリストにもうあれば足さない。
     study_id = lambda mid: str(mid).startswith('geometry.study.')
@@ -9009,7 +9075,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             if not item['completed_count']:
                 continue
             item['repetitions'] = item['completed_count']
-        item['focused'] = key[:2] in focus and key[:2] not in graduated
+        item['focused'] = key[:2] in priority and key[:2] not in graduated
         if day_complete:
             item['required'] = bool(item.get('required')) or key[:2] in required
         elif item.pop('required', False) and item['reason'] == '必須単元の練習':
@@ -9044,7 +9110,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         assigned_ms = duration * repetitions - (prior['duration_ms'] * prior['repetitions'] if prior else 0)
         counts[key] = repetitions
         committed[source] = committed.get(source, 0) + assigned_ms
-        items[key] = {**menu, 'key': key, 'required': True, 'focused': key[:2] in focus,
+        items[key] = {**menu, 'key': key, 'required': True, 'focused': key[:2] in priority,
             'reason': '必須単元の練習', 'duration_ms': duration,
             'duration_basis': 'measured' if measured else 'provisional',
             'repetitions': repetitions, 'completed_count': existing['completed_count'] if existing else 0,
@@ -9057,6 +9123,20 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         review = old['soroban_review']
     if review_enabled and review:
         committed['soroban'] = committed.get('soroban', 0) + CM_SOROBAN_REVIEW_MS
+    # 重点（と、ときどき「次の級へ」）を先に入れ、残りの時間だけをこれまでどおり教科の配分で選ぶ。
+    reserved = [] if day_complete else cm_plan_reserve(candidates, set(items), committed, target, balance,
+                                                       analysis['stats'], today, next_keys)
+    for candidate in reserved:
+        key = candidate['key']
+        existing = reusable.get(key)
+        items[key] = {**candidate, 'plan_item_id': existing['plan_item_id'] if existing else str(uuid4()),
+            'assigned_at': existing['assigned_at'] if existing else now,
+            'credit_from': (existing.get('credit_from') or existing['assigned_at']) if existing else day_start,
+            'repetitions': 1}
+        counts[key] = 1
+        committed[key[0]] = committed.get(key[0], 0) + candidate['duration_ms']
+    # 次の級は1日1つまで。検定を学ぶの今日の1つは、もう入れたので2回目を優先しない。
+    candidates = [candidate for candidate in candidates if candidate['key'][:2] not in next_keys - priority]
     # Budget the assigned work separately from time logged outside the daily list.
     selection_ms = max(0, target - sum(committed.values()))
     selected = [] if day_complete else cm_build_daily_plan(candidates, selection_ms, counts, committed, balance,
@@ -9080,7 +9160,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             'credit_from': (existing.get('credit_from') or existing['assigned_at']) if existing else day_start,
             'repetitions': repetitions}
 
-    ordered_items = sorted(items.values(), key=lambda item: not item.get('required', False))
+    ordered_items = sorted(items.values(), key=lambda item: (not item.get('required', False), not item.get('focused', False)))
     reconciled = cm_reconcile_plan(ordered_items, events, stamps, profile, today, created)
     for item in reconciled:
         key = (item['source_app'], item['menu_id'], item['content_version'])
@@ -9101,7 +9181,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         'eligible_subjects': sorted({CM_SOURCE_SUBJECT[c['source_app']] for c in candidates}
                                     | {CM_SOURCE_SUBJECT[m['source_app']] for m in required_menus if m['source_app'] in enabled_sources}),
         'reached': reached, 'sufficient': reached or planned >= remaining * .95,
-        'generated_at': created, 'refreshed_at': now, 'focus_fingerprint': cm_focus_fingerprint(focus),
+        'generated_at': created, 'refreshed_at': now, 'focus_fingerprint': cm_focus_fingerprint(priority),
         'progress_menus': [{k:m[k] for k in progress_fields if k in m} for m in menus]}
     if missing_required:
         payload['missing_required'] = sorted(missing_required)
