@@ -3849,7 +3849,7 @@ def cm_daily_limit_help_html(status):
         if state == 'rejected':
             text = f'<strong><ruby>今回<rt>こんかい</rt></ruby>は<ruby>解除<rt>かいじょ</rt></ruby>されませんでした。{gold}は<ruby>戻<rt>もど</rt></ruby>りました。</strong><br>' + text
         text += (f'<ruby>使<rt>つか</rt></ruby>える{gold}：{have}<ruby>枚<rt>まい</rt></ruby>'
-                 + ('（ねばり<ruby>金<rt>きん</rt></ruby>も<ruby>使<rt>つか</rt></ruby>えます）' if have else f'（{apply}できません）'))
+                 + ('' if have else f'（{apply}できません）'))
     return f'<div class="cm-limit-help" role="status">{text}</div>'
 
 
