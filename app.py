@@ -3769,7 +3769,16 @@ def cm_daily_limit_banner_html(status):
 
 
 def cm_daily_limit_cover_html(cards, status):
-    """学習アプリへ移るカードの全面に「今日の制限に達しました」を重ねる。下のカードにはリンクを入れない。"""
+    """学習アプリへ移るカードの全面に「今日の制限に達しました」を重ねる。下のカードにはリンクを入れない。
+
+    まちがえて途中でやめた回が重なって届くことが多いので、ほめる絵や言葉は出さない（2026-12-24）。
+    途中でやめた回があれば数え方と次の目標を伝え、なければ回数だけを伝える。
+    """
+    if safe_int(status.get('quit')) > 0:
+        note = ('<ruby>途中<rt>とちゅう</rt></ruby>でやめた<ruby>回<rt>かい</rt></ruby>も、1<ruby>回<rt>かい</rt></ruby>に<ruby>数<rt>かぞ</rt></ruby>えます。<br>'
+                '<ruby>明日<rt>あした</rt></ruby>は、<ruby>間違<rt>まちが</rt></ruby>えても<ruby>最後<rt>さいご</rt></ruby>までやってみよう。')
+    else:
+        note = f'{status["used"]}<ruby>回<rt>かい</rt></ruby>チャレンジしました。<br>つづきは、また<ruby>明日<rt>あした</rt></ruby>。'
     return ('<style>.cm-limit-cover{position:relative;min-height:250px}'
             '.cm-limit-cover>[aria-hidden]{filter:grayscale(1);opacity:.28;pointer-events:none;user-select:none}'
             '.cm-limit-panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;'
@@ -3777,9 +3786,8 @@ def cm_daily_limit_cover_html(cards, status):
             '.cm-limit-panel b{font-size:clamp(21px,6.2vw,34px);line-height:1.9}.cm-limit-panel span{font-size:clamp(14px,4vw,18px);line-height:2;color:#5b4a3e}'
             '.cm-limit-panel rt{font-size:.5em}</style>'
             f'<div class="cm-limit-cover"><div aria-hidden="true">{cards}</div><div class="cm-limit-panel" role="alert">'
-            '<div style="font-size:44px;line-height:1.1" aria-hidden="true">🌸</div>'
             '<b><ruby>今日<rt>きょう</rt></ruby>の<ruby>制限<rt>せいげん</rt></ruby>に<ruby>達<rt>たっ</rt></ruby>しました</b>'
-            f'<span>{status["used"]}<ruby>回<rt>かい</rt></ruby>チャレンジしたよ。よくがんばったね！<br>つづきは、また<ruby>明日<rt>あした</rt></ruby>。</span>'
+            f'<span>{note}</span>'
             '</div></div>')
 
 
@@ -3788,6 +3796,8 @@ def render_daily_limit_unlock(status):
     profile, add = st.session_state.get('cm_profile'), status['add']
     with st.expander(f'保護者の方へ（あと{add}回 増やす）'):
         st.caption(f'みまもりの管理用PIN（数字6桁）を入力すると、今日だけ{add}回分増やせます。')
+        if safe_int(status.get('quit')) > 0:
+            st.caption(f'今日の{status["used"]}回のうち、途中でやめたのは{status["quit"]}回です。')
         with st.form('cm_daily_limit_form', clear_on_submit=True):
             pin = st.text_input('管理用PIN', type='password', max_chars=6, key='cm_daily_limit_pin')
             submitted = st.form_submit_button(f'PINで{add}回 増やす')
