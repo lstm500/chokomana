@@ -3170,6 +3170,7 @@ CM_TRAIN_LINES = {
 }
 CM_TRAIN_RULES = {
     "gold": (3, "横3本・斜め2本"),
+    "neba": (3, "横3本・斜め2本"),  # ねばり金は金と同じ回数・当たりやすさ
     "silver": (2, "横3本・斜め2本"),
     "bronze": (1, "横3本・斜め2本"),
     "white": (1, "横3本"),
@@ -3182,6 +3183,7 @@ CM_TRAIN_STYLE = """<style>
 .st-key-cm_navigation [data-testid=stColumn],.st-key-cm_train_buttons [data-testid=stColumn]{
   min-width:0;width:100%!important
 }
+.st-key-cm_train_buttons [data-testid=stHorizontalBlock]{grid-template-columns:repeat(5,minmax(0,1fr))}
 .st-key-cm_navigation button,.st-key-cm_train_buttons button{min-height:44px;padding:.25rem .4rem}
 .stApp .st-key-cm_train_continue button:enabled:is(:hover,:focus-visible),
 .stApp .st-key-cm_train_buttons button:enabled:is(:hover,:focus-visible){
@@ -3607,11 +3609,11 @@ def render_train_roulette(profile):
     else:
         st.caption("メダル1まいで まわせる かいすうと、あたりの ラインだよ。")
         with st.container(key="cm_train_buttons"):
-            cols = st.columns(4, gap="small")
+            cols = st.columns(len(CM_TRAIN_RULES), gap="small")
             for col, (grade, (rounds, lines)) in zip(cols, CM_TRAIN_RULES.items()):
                 count = balances.get(grade, 0)
                 with col:
-                    cm_button(f"{GRADE_NAMES[grade]}でまわす · {count}枚", key="cm_train_spin_" + grade,
+                    cm_button(f"{'ねばり金' if grade == 'neba' else GRADE_NAMES[grade]}でまわす · {count}枚", key="cm_train_spin_" + grade,
                               disabled=count <= 0, use_container_width=True, on_click=cm_train_queue,
                               args=(profile, grade))
                     st.caption(f"1枚で{rounds}回 · {lines}")
