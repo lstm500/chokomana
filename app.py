@@ -569,32 +569,56 @@ def cm_award_speech_medal(profile, target_day):
     return stamp, "きょうの「しゃべるメダル」は かくとくずみ！"
 
 
-# きょうやることを全部終えた日に、1日1枚だけ「完」の金メダルを chokomana_stamps に記録する。
+# きょうやることを全部終えた日に、「完」の金メダルを chokomana_stamps に記録する。ふだんは1枚。
+# 月曜〜日曜の同じ週の中で、5日連続になった日は合計2枚、7日全部（1週間連続）になった日曜は合計3枚。
+# 連続は週をまたがず、月曜に数え直す。6日目は1枚。
 # 学習アプリのメダルと同じ表に入れるので、スタンプ帳・電車ルーレット・しゃべるメダルでそのまま使える。
 CM_PLAN_COMPLETE_SOURCE = "hub"
 CM_PLAN_COMPLETE_LABEL = "きょうやること ぜんぶ"
 CM_PLAN_COMPLETE_SPEECH = "今日は全部達成です。おめでとうございます。"
 
 
-def cm_plan_complete_attempt_id(profile, target_day):
-    """同じ子・同じ日なら必ず同じUUIDになる（1日1枚の重複防止をUUIDのまま保つ）。"""
+CM_PLAN_STREAK_MEDALS = {5: 2, 7: 3}
+
+
+def cm_plan_complete_attempt_id(profile, target_day, copy=1):
+    """同じ子・同じ日・同じ枚目なら必ず同じUUIDになる（二重にもらえないようにする）。"""
     from uuid import NAMESPACE_URL, uuid5
-    return str(uuid5(NAMESPACE_URL, "chokomana:daily-plan-complete:" + profile + ":" + target_day.isoformat()))
+    return str(uuid5(NAMESPACE_URL, "chokomana:daily-plan-complete:" + profile + ":" + target_day.isoformat()
+                     + ("" if copy == 1 else ":x" + str(copy))))
+
+
+def cm_plan_week_streak(days, target_day):
+    """target_day を含めて、その週（月曜始まり）の中で何日連続でクリアしたか。"""
+    days, streak = set(days) | {target_day}, 0
+    while streak <= target_day.weekday() and target_day - timedelta(days=streak) in days:
+        streak += 1
+    return streak
 
 
 def cm_award_plan_complete(profile, target_day):
-    """新しく記録できたときだけメダルの行を返す。同じ日の2回目以降は None。"""
+    """新しく記録できたときだけ (メダルの行, 週の中の連続日数) を返す。同じ日の2回目以降は None。"""
     if profile != st.session_state.get("cm_profile") or now_jst().date() != target_day:
         return None
-    rows = cm_account_request("POST", "/rest/v1/" + TABLE_NAME, {
+    monday = target_day - timedelta(days=target_day.weekday())
+    saved = cm_account_request("GET", "/rest/v1/" + TABLE_NAME, params={
+        "profile_id": "eq." + profile, "source_app": "eq." + CM_PLAN_COMPLETE_SOURCE,
+        "category_key": "eq.daily_plan", "select": "study_date",
+        "and": "(study_date.gte." + monday.isoformat() + ",study_date.lte." + target_day.isoformat() + ")"}) or []
+    streak = cm_plan_week_streak({date.fromisoformat(str(row["study_date"])[:10]) for row in saved}, target_day)
+    finished = datetime.now(timezone.utc).isoformat()
+    # 1回の通信でまとめて記録する（途中で切れて枚数が足りなくなるのを防ぐ）。
+    rows = cm_account_request("POST", "/rest/v1/" + TABLE_NAME, [{
         "profile_id": profile, "source_app": CM_PLAN_COMPLETE_SOURCE,
-        "attempt_id": cm_plan_complete_attempt_id(profile, target_day),
-        "category_key": "daily_plan", "category_label": CM_PLAN_COMPLETE_LABEL,
+        "attempt_id": cm_plan_complete_attempt_id(profile, target_day, copy),
+        "category_key": "daily_plan" if copy == 1 else "daily_plan_streak",
+        "category_label": CM_PLAN_COMPLETE_LABEL if copy == 1 else (
+            "きょうやること 1週間れんぞく" if streak == 7 else f"きょうやること {streak}日れんぞく"),
         "stamp_char": "完", "reading": "かん", "difficulty": "",
-        "correct_count": 1, "total_count": 1, "grade": "gold",
-        "finished_at": datetime.now(timezone.utc).isoformat(),
-    }, {"on_conflict": "profile_id,source_app,attempt_id"}, "resolution=ignore-duplicates,return=representation")
-    return rows[0] if isinstance(rows, list) and rows else None
+        "correct_count": 1, "total_count": 1, "grade": "gold", "finished_at": finished,
+    } for copy in range(1, CM_PLAN_STREAK_MEDALS.get(streak, 1) + 1)],
+        {"on_conflict": "profile_id,source_app,attempt_id"}, "resolution=ignore-duplicates,return=representation")
+    return (rows, streak) if isinstance(rows, list) and rows else None
 
 
 def cm_check_plan_complete(profile, target_day):
@@ -602,14 +626,14 @@ def cm_check_plan_complete(profile, target_day):
     if st.session_state.get(key):
         return
     try:
-        row = cm_award_plan_complete(profile, target_day)
+        result = cm_award_plan_complete(profile, target_day)
     except RuntimeError as exc:
         # 記録できなかったときは、次にホームを表示したときにもう一度試す。
         cm_diag_record("operation", "cm_plan_complete_award", status="error", error=exc)
         return
     st.session_state[key] = True
-    if row:
-        st.session_state["cm_plan_complete_popup"] = {"profile": profile, "row": row}
+    if result:
+        st.session_state["cm_plan_complete_popup"] = {"profile": profile, "count": len(result[0]), "streak": result[1]}
 
 
 def cm_plan_complete_speech_html(text, rate):
@@ -648,18 +672,27 @@ def cm_show_plan_complete(profile):
     if not isinstance(popup, dict) or popup.get("profile") != profile:
         return
 
+    count, streak = popup.get("count", 1), popup.get("streak", 1)
+    bonus = lead = ""
+    if count > 1:
+        week = streak == 7
+        bonus = "1週間連続で、全部達成です。おめでとうございます。" if week else f"{streak}日連続で、全部達成です。おめでとうございます。"
+        lead = (('1<ruby>週間<rt>しゅうかん</rt></ruby>' if week else f'{streak}<ruby>日<rt>にち</rt></ruby>')
+                + '<ruby>連続<rt>れんぞく</rt></ruby>で、')
+
     @st.dialog("きょうやること ぜんぶクリア！")
     def award():
-        st.markdown('<div class="cm-stamp gold" aria-label="金メダルスタンプ 完"><span class="cm-grade">金メダル</span>'
-                    '<span class="cm-stamp-char">完</span><span class="cm-stamp-reading">かん</span></div>',
+        medal = ('<div class="cm-stamp gold" style="margin:0" aria-label="金メダルスタンプ 完"><span class="cm-grade">金メダル</span>'
+                 '<span class="cm-stamp-char">完</span><span class="cm-stamp-reading">かん</span></div>')
+        st.markdown('<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin:0 0 8px">' + medal * count + '</div>',
                     unsafe_allow_html=True)
         st.markdown('<p style="font-size:1.25rem;font-weight:800;line-height:2.2;margin:.4rem 0">'
-                    '<ruby>今日<rt>きょう</rt></ruby>は<ruby>全部<rt>ぜんぶ</rt></ruby><ruby>達成<rt>たっせい</rt></ruby>です。'
+                    + (lead or '<ruby>今日<rt>きょう</rt></ruby>は') + '<ruby>全部<rt>ぜんぶ</rt></ruby><ruby>達成<rt>たっせい</rt></ruby>です。'
                     'おめでとうございます！</p>'
-                    '<p style="line-height:2.1;margin:0"><ruby>金<rt>きん</rt></ruby>メダルを1<ruby>枚<rt>まい</rt></ruby>もらったよ。'
+                    '<p style="line-height:2.1;margin:0"><ruby>金<rt>きん</rt></ruby>メダルを' + str(count) + '<ruby>枚<rt>まい</rt></ruby>もらったよ。'
                     '<ruby>電車<rt>でんしゃ</rt></ruby>ルーレットで<ruby>使<rt>つか</rt></ruby>えるよ！</p>',
                     unsafe_allow_html=True)
-        components.html(cm_plan_complete_speech_html(CM_PLAN_COMPLETE_SPEECH,
+        components.html(cm_plan_complete_speech_html(bonus or CM_PLAN_COMPLETE_SPEECH,
                                                      CM_SPEECH_SPEEDS[cm_speech_speed()][1]), height=76)
         if st.button("とじる", key="cm_plan_complete_close"):
             st.rerun()
