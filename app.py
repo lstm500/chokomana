@@ -3170,7 +3170,6 @@ CM_TRAIN_LINES = {
 }
 CM_TRAIN_RULES = {
     "gold": (3, "横3本・斜め2本"),
-    "neba": (3, "横3本・斜め2本"),  # ねばり金は金と同じ回数・当たりやすさ
     "silver": (2, "横3本・斜め2本"),
     "bronze": (1, "横3本・斜め2本"),
     "white": (1, "横3本"),
@@ -3183,7 +3182,6 @@ CM_TRAIN_STYLE = """<style>
 .st-key-cm_navigation [data-testid=stColumn],.st-key-cm_train_buttons [data-testid=stColumn]{
   min-width:0;width:100%!important
 }
-.st-key-cm_train_buttons [data-testid=stHorizontalBlock]{grid-template-columns:repeat(5,minmax(0,1fr))}
 .st-key-cm_navigation button,.st-key-cm_train_buttons button{min-height:44px;padding:.25rem .4rem}
 .stApp .st-key-cm_train_continue button:enabled:is(:hover,:focus-visible),
 .stApp .st-key-cm_train_buttons button:enabled:is(:hover,:focus-visible){
@@ -3615,10 +3613,11 @@ def render_train_roulette(profile):
             for col, (grade, (rounds, lines)) in zip(cols, CM_TRAIN_RULES.items()):
                 count = balances.get(grade, 0)
                 with col:
-                    cm_button(f"{'ねばり金' if grade == 'neba' else GRADE_NAMES[grade]}でまわす · {count}枚", key="cm_train_spin_" + grade,
+                    cm_button(f"{GRADE_NAMES[grade]}でまわす · {count}枚", key="cm_train_spin_" + grade,
                               disabled=count <= 0, use_container_width=True, on_click=cm_train_queue,
                               args=(profile, grade))
-                    st.caption(f"1枚で{rounds}回 · {lines}")
+                    # ねばり金は通常の金と同じ扱いで、金の枚数に入っている。
+                    st.caption(f"1枚で{rounds}回 · {lines}" + (" · ねばり金も つかえます" if grade == "gold" else ""))
     st.subheader("電車コレクション")
     cm_train_collection(collection, pending_prizes, recent_new=recent_new)
 
@@ -3850,7 +3849,7 @@ def cm_daily_limit_help_html(status):
         if state == 'rejected':
             text = f'<strong><ruby>今回<rt>こんかい</rt></ruby>は<ruby>解除<rt>かいじょ</rt></ruby>されませんでした。{gold}は<ruby>戻<rt>もど</rt></ruby>りました。</strong><br>' + text
         text += (f'<ruby>使<rt>つか</rt></ruby>える{gold}：{have}<ruby>枚<rt>まい</rt></ruby>'
-                 + ('' if have else f'（{apply}できません）'))
+                 + ('（ねばり<ruby>金<rt>きん</rt></ruby>も<ruby>使<rt>つか</rt></ruby>えます）' if have else f'（{apply}できません）'))
     return f'<div class="cm-limit-help" role="status">{text}</div>'
 
 
