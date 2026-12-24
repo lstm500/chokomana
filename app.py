@@ -3543,6 +3543,41 @@ def cm_train_queue(profile, grade, previous_id=None):
         }
 
 
+def cm_train_queue_gold(profile, count):
+    """最後の1枚の金メダルは、使うと今日の回数の申請ができなくなるため、まわす前に確かめる。上限がなければそのまままわす。"""
+    if count == 1 and cm_daily_limit():
+        st.session_state["cm_train_last_gold"] = profile
+    else:
+        cm_train_queue(profile, "gold")
+
+
+def cm_confirm_last_gold(profile):
+    if st.session_state.pop("cm_train_last_gold", None) != profile:
+        return
+
+    @st.dialog("さいごの 金メダルだよ")
+    def confirm():
+        st.markdown('<style>.st-key-cm_train_gold_keep button{background:#267566!important;border-color:#267566!important;color:#fff!important}</style>'
+                    '<div style="text-align:center;font-weight:800;font-size:18px;line-height:2.3">'
+                    'この<ruby>金<rt>きん</rt></ruby>メダルを<ruby>使<rt>つか</rt></ruby>うと、<ruby>今日<rt>きょう</rt></ruby>の'
+                    '<ruby>回数<rt>かいすう</rt></ruby>をふやす<ruby>申請<rt>しんせい</rt></ruby>ができなくなります。<br>'
+                    '<ruby>使<rt>つか</rt></ruby>っても<ruby>大丈夫<rt>だいじょうぶ</rt></ruby>ですか？</div>', unsafe_allow_html=True)
+        if cm_button("つかわないで とっておく", key="cm_train_gold_keep", type="primary", use_container_width=True):
+            st.rerun()
+        if cm_button("つかって まわす", key="cm_train_gold_use", use_container_width=True):
+            cm_train_queue(profile, "gold")
+            st.rerun()
+        components.html(cm_plan_complete_speech_html(
+            "この金メダルを使うと、今日の回数を増やす申請ができなくなります。使っても大丈夫ですか？",
+            CM_SPEECH_SPEEDS[cm_speech_speed()][1]), height=76)
+
+    try:
+        confirm()
+    except st.errors.StreamlitAPIException:
+        # おうえんなど、別のポップアップが同時に開いているときは次の表示に回す。
+        st.session_state["cm_train_last_gold"] = profile
+
+
 def render_train_roulette(profile):
     st.markdown('<div class="cm-page-heading">電車ルーレット</div>', unsafe_allow_html=True)
     board_slot = st.empty()
@@ -3614,10 +3649,12 @@ def render_train_roulette(profile):
                 count = balances.get(grade, 0)
                 with col:
                     cm_button(f"{GRADE_NAMES[grade]}でまわす · {count}枚", key="cm_train_spin_" + grade,
-                              disabled=count <= 0, use_container_width=True, on_click=cm_train_queue,
-                              args=(profile, grade))
+                              disabled=count <= 0, use_container_width=True,
+                              on_click=cm_train_queue_gold if grade == "gold" else cm_train_queue,
+                              args=(profile, count if grade == "gold" else grade))
                     # ねばり金は通常の金と同じ扱いで、金の枚数に入っている。
                     st.caption(f"1枚で{rounds}回 · {lines}" + (" · ねばり金も つかえます" if grade == "gold" else ""))
+    cm_confirm_last_gold(profile)
     st.subheader("電車コレクション")
     cm_train_collection(collection, pending_prizes, recent_new=recent_new)
 
