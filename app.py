@@ -7074,6 +7074,9 @@ def cm_graduated_check_candidates(menus, analysis, today, graduated, graduated_o
     return [row[2] for row in options[:CM_GRADUATED_CHECK_PER_DAY]]
 
 
+CM_ONCE_A_DAY_SOURCES = ('english',)   # 1日1単元・1回まで（必須・重点は別）
+
+
 def cm_build_daily_plan(candidates, remaining_ms, today_counts, subject_spent_ms, balance, *, prefer_kuku=False):
     """Allocate by school-subject time first, then choose the best units for that time."""
     from collections import defaultdict
@@ -7119,7 +7122,8 @@ def cm_build_daily_plan(candidates, remaining_ms, today_counts, subject_spent_ms
             focus = (2 if candidate.get('daily_mix') else int(bool(candidate.get('focused')))) if completed == 0 else 0
             for used, (value, path) in list(options.items()):
                 bonus = 0.0
-                for count in range(1, min(3 - completed, (capacity - used) // units) + 1):
+                most = 1 if candidate['source_app'] in CM_ONCE_A_DAY_SOURCES else 3
+                for count in range(1, min(most - completed, (capacity - used) // units) + 1):
                     amount = used + units * count
                     bonus += (1, .65, .35)[completed + count - 1]
                     quality = (int(bool(value[0] or kuku)), value[1] + focus,
@@ -9123,6 +9127,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         review = old['soroban_review']
     if review_enabled and review:
         committed['soroban'] = committed.get('soroban', 0) + CM_SOROBAN_REVIEW_MS
+    eligible_sources = {candidate['source_app'] for candidate in candidates}
     # 重点（と、ときどき「次の級へ」）を先に入れ、残りの時間だけをこれまでどおり教科の配分で選ぶ。
     reserved = [] if day_complete else cm_plan_reserve(candidates, set(items), committed, target, balance,
                                                        analysis['stats'], today, next_keys)
@@ -9137,6 +9142,11 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         committed[key[0]] = committed.get(key[0], 0) + candidate['duration_ms']
     # 次の級は1日1つまで。検定を学ぶの今日の1つは、もう入れたので2回目を優先しない。
     candidates = [candidate for candidate in candidates if candidate['key'][:2] not in next_keys - priority]
+    # 英語は1日1単元まで。もう入っている日は足さず、まだの日はいちばん優先度の高い1つだけを候補にする。
+    for source in CM_ONCE_A_DAY_SOURCES:
+        rows = [candidate for candidate in candidates if candidate['source_app'] == source]
+        best = None if any(key[0] == source for key in items) else min(rows, key=lambda c: (-c['score'], c['key']), default=None)
+        candidates = [candidate for candidate in candidates if candidate['source_app'] != source or candidate is best]
     # Budget the assigned work separately from time logged outside the daily list.
     selection_ms = max(0, target - sum(committed.values()))
     selected = [] if day_complete else cm_build_daily_plan(candidates, selection_ms, counts, committed, balance,
@@ -9178,7 +9188,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         'estimated_ms': analysis['estimated_ms'], 'missing_time': analysis['missing_time'],
         'partial_time': analysis['partial_time'], 'remaining_ms': remaining, 'planned_ms': planned,
         'items': reconciled, 'sources': sorted({m['source_app'] for m in menus if m['source_app'] in ready}),
-        'eligible_subjects': sorted({CM_SOURCE_SUBJECT[c['source_app']] for c in candidates}
+        'eligible_subjects': sorted({CM_SOURCE_SUBJECT[source] for source in eligible_sources}
                                     | {CM_SOURCE_SUBJECT[m['source_app']] for m in required_menus if m['source_app'] in enabled_sources}),
         'reached': reached, 'sufficient': reached or planned >= remaining * .95,
         'generated_at': created, 'refreshed_at': now, 'focus_fingerprint': cm_focus_fingerprint(priority),
