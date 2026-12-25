@@ -9603,11 +9603,11 @@ def render_daily_plan(apps, return_event=None):
                               and balance[CM_SOURCE_SUBJECT['soroban']] > 0)
         if review_visible:
             visible_items = [cm_review_plan_item(review), *visible_items]
-        # 親と学習の復習：教えた次の日以降、教科ごとに1項目（復習-国語 など）。ふだんの課題のあとに並べる。
+        # 親と学習の復習：教えた次の日以降、教科ごとに1項目（復習-国語 など）。遅く始めた日も届くよう、いちばん先に並べる。
         parent_reviews = [item for item in cm_parent_review_items(profile, day, ready_sources - excluded,
                                                                   refresh=bool(refresh or return_event))
                           if balance[CM_SOURCE_SUBJECT[item['source_app']]] > 0]
-        visible_items = [*visible_items, *parent_reviews]
+        visible_items = [*parent_reviews, *visible_items]
         # 親と学習：予定がある日は、課題の最後に1項目として数える（達成は保護者がみまもりで付ける）。
         parent_day = cm_parent_study_day(profile, day, refresh=bool(refresh or return_event))
         parent_ms = cm_parent_study_ms(parent_day)
