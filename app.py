@@ -927,6 +927,85 @@ def cm_show_login_bonus(profile):
         st.session_state["cm_login_bonus_popup"] = popup
 
 
+# ── 復習で「じっくり考えたね」の金メダル（2026-12-26） ─────────────────────────
+# 前の日の復習（親と学習の復習の回）で、ふだんより時間をかけて自分で考えて正解した問題があれば、
+# 次の朝（6:00〜12:59）に開いたときに金メダルを1枚わたし、どの内容だったかを伝える。なければ何もしない。
+# どの問題が当てはまるかは public.cm_review_effort_v1 が決める（ふだん正解するときの1.5倍以上の時間で正解）。
+CM_REVIEW_EFFORT_KEY = "review_effort"
+CM_REVIEW_EFFORT_LABEL = "復習で じっくり考えた"
+
+
+def cm_is_review_effort(row):
+    return row.get("source_app") == CM_PLAN_COMPLETE_SOURCE and row.get("category_key") == CM_REVIEW_EFFORT_KEY
+
+
+def cm_review_effort_attempt_id(profile, studied_day):
+    """同じ子・同じ学習日なら同じUUIDになり、二重付与されない。"""
+    from uuid import NAMESPACE_URL, uuid5
+    return str(uuid5(NAMESPACE_URL, "chokomana:review-effort:" + profile + ":" + studied_day.isoformat()))
+
+
+def cm_check_review_effort(profile):
+    now = now_jst()
+    if not profile or profile != st.session_state.get("cm_profile") or cm_login_slot(now) != "morning":
+        return
+    key = "cm_review_effort_checked:" + profile + ":" + now.date().isoformat()
+    if st.session_state.get(key):
+        return
+    studied = now.date() - timedelta(days=1)
+    try:
+        found = cm_account_request("POST", "/rpc/cm_review_effort_v1", {"p_profile": profile, "p_day": studied.isoformat()})
+        items = [item for item in (found if isinstance(found, list) else [])
+                 if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip()
+                 and item.get("source_app") in SUBJECT_NAMES][:3]
+        rows = None
+        if items:
+            rows = cm_account_request("POST", "/rest/v1/" + TABLE_NAME, {
+                "profile_id": profile, "source_app": CM_PLAN_COMPLETE_SOURCE,
+                "attempt_id": cm_review_effort_attempt_id(profile, studied),
+                "category_key": CM_REVIEW_EFFORT_KEY, "category_label": CM_REVIEW_EFFORT_LABEL,
+                "stamp_char": "考", "reading": "かんがえ", "difficulty": "",
+                "correct_count": 1, "total_count": 1, "grade": "gold",
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+            }, {"on_conflict": "profile_id,source_app,attempt_id"}, "resolution=ignore-duplicates,return=representation")
+    except RuntimeError as exc:
+        # 記録できなかったときは、次に画面を表示したときにもう一度試す。
+        cm_diag_record("operation", "cm_review_effort_award", status="error", error=exc)
+        return
+    st.session_state[key] = True
+    if isinstance(rows, list) and rows:  # すでにわたした日は空で返るので、ポップアップは1回だけ
+        st.session_state["cm_review_effort_popup"] = {"profile": profile, "items": items}
+
+
+def cm_show_review_effort(profile):
+    popup = st.session_state.pop("cm_review_effort_popup", None)
+    if not isinstance(popup, dict) or popup.get("profile") != profile or not popup.get("items"):
+        return
+    items = popup["items"]
+
+    @st.dialog("じっくり 考えたね！")
+    def award():
+        names = "、".join("「" + html.escape(SUBJECT_NAMES[item["source_app"]] + "・" + item["name"].strip()[:24]) + "」" for item in items)
+        st.markdown('<div style="display:flex;justify-content:center"><div class="cm-stamp gold" style="margin:0" '
+                    'aria-label="金メダルスタンプ 考"><span class="cm-grade">金メダル</span><span class="cm-stamp-char">考</span>'
+                    '<span class="cm-stamp-reading">かんがえ</span></div></div>', unsafe_allow_html=True)
+        st.markdown('<p style="font-size:1.1rem;font-weight:800;line-height:2.2;margin:.4rem 0">'
+                    'きのうの <ruby>復習<rt>ふくしゅう</rt></ruby>で、' + names + 'を<br>'
+                    '<ruby>自分<rt>じぶん</rt></ruby>の <ruby>頭<rt>あたま</rt></ruby>で じっくり <ruby>考<rt>かんが</rt></ruby>えて、'
+                    '<ruby>正解<rt>せいかい</rt></ruby>できたね！<br>'
+                    '<ruby>金<rt>きん</rt></ruby>メダルを 1<ruby>枚<rt>まい</rt></ruby> プレゼントするよ。</p>', unsafe_allow_html=True)
+        speech = ("きのうの復習で、" + "、".join(SUBJECT_NAMES[item["source_app"]] + "の" + item["name"].strip()[:24] for item in items)
+                  + "を、自分の頭でじっくり考えて正解できたね。金メダルを1枚プレゼントするよ。")
+        components.html(cm_plan_complete_speech_html(speech, CM_SPEECH_SPEEDS[cm_speech_speed()][1]), height=76)
+        if st.button("とじる", key="cm_review_effort_close"):
+            st.rerun()
+    try:
+        award()
+    except st.errors.StreamlitAPIException:
+        # 別のポップアップが同時に開いているときは次の表示に回す。
+        st.session_state["cm_review_effort_popup"] = popup
+
+
 def safe_int(value, fallback: int = 0) -> int:
     try:
         return int(value)
@@ -1100,6 +1179,7 @@ def stamp_grid_html(rows: list[dict]) -> str:
         score = f"{safe_int(row.get('correct_count'))} / {safe_int(row.get('total_count'))}"
         meta = ("はつおんの れんしゅう" if row.get("source_app") == "speech" else
                 "ログインボーナス" if cm_is_login_bonus(row) else
+                "きのうの 復習" if cm_is_review_effort(row) else
                 "きょうやること ぜんぶ達成" if row.get("source_app") == CM_PLAN_COMPLETE_SOURCE else f"{subj} · {score}問")
         when = html.escape(jst_time(row.get("finished_at")))
         # ねばり金は、いつものメダルの代わりに見せる（保存している判定 grade は変えない）。
@@ -4464,7 +4544,7 @@ def render_stamp_book(rows: list[dict], target_day: date, truncated: bool, *, sp
     with st.expander("くわしい学習の記録"):
         details = [{
             "時刻": jst_time(r.get("finished_at")),
-            "教科": "発話練習" if r.get("source_app") == "speech" else "ログインボーナス" if cm_is_login_bonus(r) else "きょうやること" if r.get("source_app") == CM_PLAN_COMPLETE_SOURCE else SUBJECT_NAMES.get(str(r.get("source_app")), str(r.get("source_app") or "学習")),
+            "教科": "発話練習" if r.get("source_app") == "speech" else "ログインボーナス" if cm_is_login_bonus(r) else "復習" if cm_is_review_effort(r) else "きょうやること" if r.get("source_app") == CM_PLAN_COMPLETE_SOURCE else SUBJECT_NAMES.get(str(r.get("source_app")), str(r.get("source_app") or "学習")),
             "学習内容": str(r.get("category_label") or "学習"),
             "難易度": str(r.get("difficulty") or "—"),
             "正解数": f"{safe_int(r.get('correct_count'))} / {safe_int(r.get('total_count'))}",
@@ -4906,6 +4986,8 @@ def main() -> None:
     cm_show_gold_receipt(st.session_state.get("cm_profile"))
     cm_check_login_bonus(st.session_state.get("cm_profile"))
     cm_show_login_bonus(st.session_state.get("cm_profile"))
+    cm_check_review_effort(st.session_state.get("cm_profile"))
+    cm_show_review_effort(st.session_state.get("cm_profile"))
     render_navigation()
     st.html(CM_SUPPORT_SPEECH, unsafe_allow_javascript=True)
     cm_install_cloud_tts()
