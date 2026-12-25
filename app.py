@@ -8936,8 +8936,9 @@ def cm_parent_study_item_html(number, state):
 # ・教科ごとに1項目（復習-国語 など）。単元をまたいで、復習の問題だけを最大6問。開くと各アプリの「復習」の回が始まる。
 # ・その日の中身は public.cm_parent_reviews に1日1回決めて残す（cm_parent_review_day_v1。達成とメダルも同じ処理で返る）。
 # ・項目の番号（plan_item_id）は、その日の復習の行のID。アプリはこのIDから出す問題を読む。
-# ・対応済みのアプリだけ出す（いまは国語。算数・そろばんはアプリ側の対応ができたら足す）。
-CM_PARENT_REVIEW_SOURCES = ('kotoba',)
+# ・対応済みのアプリだけ出す（国語・算数。そろばんはアプリ側の対応ができたら足す）。
+# ・国語は同じ問題、算数は同じ種類の別の問題を出す（出す問題は各アプリが選ぶ）。
+CM_PARENT_REVIEW_SOURCES = ('kotoba', 'geometry')
 CM_PARENT_REVIEW_QUESTION_MS = 30000
 
 
