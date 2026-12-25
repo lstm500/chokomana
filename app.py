@@ -8931,6 +8931,53 @@ def cm_parent_study_item_html(number, state):
                '終わったら「達成済みにする」を押してください。</p>'))
 
 
+# ── 親と学習の復習（2026-12-25） ─────────────────────────────────────────
+# 保護者がみまもりで「一緒にやった」を押した問題を、次の日以降に子どもが自分で解く。
+# ・教科ごとに1項目（復習-国語 など）。単元をまたいで、復習の問題だけを最大6問。開くと各アプリの「復習」の回が始まる。
+# ・その日の中身は public.cm_parent_reviews に1日1回決めて残す（cm_parent_review_day_v1。達成とメダルも同じ処理で返る）。
+# ・項目の番号（plan_item_id）は、その日の復習の行のID。アプリはこのIDから出す問題を読む。
+# ・対応済みのアプリだけ出す（いまは国語。算数・そろばんはアプリ側の対応ができたら足す）。
+CM_PARENT_REVIEW_SOURCES = ('kotoba',)
+CM_PARENT_REVIEW_QUESTION_MS = 30000
+
+
+def cm_parent_review_items(profile, day, sources, *, refresh=False):
+    wanted = tuple(s for s in CM_PARENT_REVIEW_SOURCES if s in sources)
+    key = (profile, day.isoformat(), wanted)
+    cached = st.session_state.get('cm_parent_review_items')
+    if not refresh and cached and cached['key'] == key and time.time() - cached['at'] < 120:
+        return cached['value']
+    items = []
+    try:
+        for source in wanted:
+            row = cm_account_request('POST', '/rpc/cm_parent_review_day_v1',
+                                     {'p_profile': profile, 'p_app': source, 'p_day': day.isoformat()})
+            if not isinstance(row, dict) or not row.get('id') or not row.get('menu_id') or not row.get('content_version'):
+                continue
+            count = row.get('count') if type(row.get('count')) is int else 0
+            if not 1 <= count <= 6:
+                continue
+            done = bool(row.get('done'))
+            medal = row.get('medal') if isinstance(row.get('medal'), dict) and row['medal'].get('grade') in GRADE_NAMES else None
+            items.append({
+                'source_app': source, 'plan_item_id': str(row['id']), 'menu_id': str(row['menu_id']),
+                'content_version': str(row['content_version']), 'mode_options': ['review'], 'parent_review': True,
+                'label': '復習-' + SUBJECT_NAMES[source] + '（' + str(count) + '問）', 'category_label': '復習',
+                'reason': 'おうちの人と学んだ問題を、自分でもう一度解く',
+                'selection_instructions': ['「きょう やること」のボタンから開く'],
+                'duration_ms': count * CM_PARENT_REVIEW_QUESTION_MS, 'duration_basis': 'provisional',
+                'repetitions': 1, 'completed_count': int(done), 'done': done,
+                'medals': ([{'attempt_id': str(medal.get('attempt_id') or ''), 'grade': medal['grade'],
+                             'stamp_char': str(medal.get('stamp_char') or '')}] if medal else []),
+                'completed_attempts': [str(row['attempt_id'])] if done and row.get('attempt_id') else []})
+    except RuntimeError as exc:
+        cm_diag_record('operation', 'cm_parent_review_items', status='error', error=exc)
+        # 読めなかったときは、同じ日の前回の状態を使う（なければ項目を出さない）。
+        return cached['value'] if cached and cached['key'] == key else []
+    st.session_state['cm_parent_review_items'] = {'key': key, 'at': time.time(), 'value': items}
+    return items
+
+
 def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozenset(), refresh=False,
                        minutes_per_age=CM_DEFAULT_MINUTES_PER_AGE):
     from uuid import uuid4
@@ -9554,13 +9601,19 @@ def render_daily_plan(apps, return_event=None):
                               and balance[CM_SOURCE_SUBJECT['soroban']] > 0)
         if review_visible:
             visible_items = [cm_review_plan_item(review), *visible_items]
+        # 親と学習の復習：教えた次の日以降、教科ごとに1項目（復習-国語 など）。ふだんの課題のあとに並べる。
+        parent_reviews = [item for item in cm_parent_review_items(profile, day, ready_sources - excluded,
+                                                                  refresh=bool(refresh or return_event))
+                          if balance[CM_SOURCE_SUBJECT[item['source_app']]] > 0]
+        visible_items = [*visible_items, *parent_reviews]
         # 親と学習：予定がある日は、課題の最後に1項目として数える（達成は保護者がみまもりで付ける）。
         parent_day = cm_parent_study_day(profile, day, refresh=bool(refresh or return_event))
         parent_ms = cm_parent_study_ms(parent_day)
         parent_item = parent_ms > 0
         parent_done = bool(parent_item and parent_day.get('done'))
         planned_ms = (p['planned_ms'] + (CM_SOROBAN_REVIEW_MS if review_visible and not review['result'] else 0)
-                      + (parent_ms if parent_item and not parent_done else 0))
+                      + (parent_ms if parent_item and not parent_done else 0)
+                      + sum(item['duration_ms'] for item in parent_reviews if not item['done']))
         total_count = len(visible_items) + int(parent_item)
         completed = sum(bool(item['done']) for item in visible_items) + int(parent_done)
         pending_count = total_count - completed
