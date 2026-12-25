@@ -8880,6 +8880,57 @@ def cm_review_plan_item(review):
         'done':bool(result), 'medals':[], 'completed_attempts':[]}
 
 
+# ── 親と学習（2026-12-25） ─────────────────────────────────────────────
+# みまもりの「親と学習しようリスト」に未対応の問題がある日は、「きょう やること」に「親と学習」を1項目入れる。
+# ・15分として扱う：その日のアプリ学習の目安時間から15分を引いて課題を選び、達成済みになったら学習済みに15分を足す。
+# ・達成済みにするのは保護者（みまもりの「達成済みにする」、または「一緒にやった」を押したとき）。本体からは押せない。
+# ・予定・達成の記録は public.cm_parent_study_days（1日1行）。読み書きは cm_parent_study_day_v1 にまとめ、通信は1回。
+CM_PARENT_STUDY_MS = 15 * 60000
+
+
+def cm_parent_study_day(profile, day, *, refresh=False):
+    key = (profile, day.isoformat())
+    cached = st.session_state.get('cm_parent_study_day')
+    if not refresh and cached and cached['key'] == key and time.time() - cached['at'] < 120:
+        return cached['value']
+    try:
+        value = cm_account_request('POST', '/rpc/cm_parent_study_day_v1', {'p_profile': profile, 'p_day': day.isoformat()})
+        value = value if isinstance(value, dict) else None
+    except RuntimeError as exc:
+        cm_diag_record('operation', 'cm_parent_study_day', status='error', error=exc)
+        # 読めなかったときは、同じ日の前回の状態を使う（なければ項目を出さない）。
+        return cached['value'] if cached and cached['key'] == key else None
+    st.session_state['cm_parent_study_day'] = {'key': key, 'at': time.time(), 'value': value}
+    return value
+
+
+def cm_parent_study_ms(state):
+    """その日の「親と学習」の時間（予定がなければ0）。"""
+    if not state or not state.get('planned'):
+        return 0
+    try:
+        return max(0, int(state.get('minutes') or 15)) * 60000
+    except (TypeError, ValueError):
+        return CM_PARENT_STUDY_MS
+
+
+def cm_parent_study_item_html(number, state):
+    done = bool(state.get('done'))
+    minutes = cm_minutes(cm_parent_study_ms(state))
+    badge = '<div class="cm-plan-status"><span class="cm-plan-finished" role="status">🌸 達成済み</span></div>' if done else ''
+    action = '' if done else ('<span class="cm-plan-postponed">おうちの<ruby>人<rt>ひと</rt></ruby>と<br>'
+                              'いっしょに <ruby>学<rt>まな</rt></ruby>ぼう</span>')
+    return ('<ol class="cm-plan-list" start="' + str(number) + '"><li id="cm-plan-parent-study" class="cm-plan-item' + (' cm-plan-done' if done else '') + '">'
+            '<div class="cm-plan-heading"><span class="cm-plan-number">' + str(number) + '</span>'
+            '<span class="cm-plan-subject"><ruby>親<rt>おや</rt></ruby>と<ruby>学習<rt>がくしゅう</rt></ruby></span></div>'
+            '<h3>おうちの<ruby>人<rt>ひと</rt></ruby>と いっしょに <ruby>学<rt>まな</rt></ruby>ぶ</h3>'
+            '<div class="cm-plan-info"><span class="cm-plan-time">約' + str(minutes) + '分</span>'
+            '<span class="cm-plan-progress">' + ('1／1回' if done else '全1回') + '</span></div>'
+            + badge + '<div class="cm-plan-action">' + action + '</div></li></ol>'
+            + ('' if done else '<p class="cm-plan-parent-note" style="margin:2px 0 8px;font-size:12px;color:#68778a">おうちの人へ：管理アプリ（みまもり）の「親と学習しようリスト」で、'
+               '終わったら「達成済みにする」を押してください。</p>'))
+
+
 def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozenset(), refresh=False,
                        minutes_per_age=CM_DEFAULT_MINUTES_PER_AGE):
     from uuid import uuid4
@@ -8993,7 +9044,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     extras = analysis.get('legacy_medal_ms_by_source', {})
     spent = cm_plan_subject_time(events, menus, profile, today, max(0, analysis['spent_ms']-sum(extras.values())))
     spent = {source: amount + extras.get(source, 0) for source, amount in spent.items()}
-    target = int(round(age * minutes_per_age * 60000))
+    # 「親と学習」の予定がある日は、その15分をアプリ学習の目安から引く。
+    target = max(0, int(round(age * minutes_per_age * 60000)) - cm_parent_study_ms(cm_parent_study_day(profile, today, refresh=refresh)))
     remaining = max(0, target - analysis['spent_ms'])
     reached = analysis['spent_ms'] >= target * .95
     for menu in menus:
@@ -9502,13 +9554,20 @@ def render_daily_plan(apps, return_event=None):
                               and balance[CM_SOURCE_SUBJECT['soroban']] > 0)
         if review_visible:
             visible_items = [cm_review_plan_item(review), *visible_items]
-        planned_ms = p['planned_ms'] + (CM_SOROBAN_REVIEW_MS if review_visible and not review['result'] else 0)
-        completed = sum(bool(item['done']) for item in visible_items)
-        pending_count = len(visible_items) - completed
+        # 親と学習：予定がある日は、課題の最後に1項目として数える（達成は保護者がみまもりで付ける）。
+        parent_day = cm_parent_study_day(profile, day, refresh=bool(refresh or return_event))
+        parent_ms = cm_parent_study_ms(parent_day)
+        parent_item = parent_ms > 0
+        parent_done = bool(parent_item and parent_day.get('done'))
+        planned_ms = (p['planned_ms'] + (CM_SOROBAN_REVIEW_MS if review_visible and not review['result'] else 0)
+                      + (parent_ms if parent_item and not parent_done else 0))
+        total_count = len(visible_items) + int(parent_item)
+        completed = sum(bool(item['done']) for item in visible_items) + int(parent_done)
+        pending_count = total_count - completed
         minutes_per_age=p.get('minutes_per_year',CM_DEFAULT_MINUTES_PER_AGE)
-        summary=f'<p class="cm-plan-summary">{age}歳 × {cm_fmt_num(minutes_per_age)}分 · 目安{cm_fmt_num(age*minutes_per_age)}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
-        if visible_items:
-            progress = f'達成 {completed}／{len(visible_items)}件'
+        summary=f'<p class="cm-plan-summary">{age}歳 × {cm_fmt_num(minutes_per_age)}分 · 目安{cm_fmt_num(age*minutes_per_age)}分 <span>学習済み {cm_minutes(p["spent_ms"] + (parent_ms if parent_done else 0))}分</span></p>'
+        if total_count:
+            progress = f'達成 {completed}／{total_count}件'
             if pending_count:
                 progress += f' · 残り{pending_count}件（約{cm_minutes(planned_ms)}分）'
             summary += f'<p class="cm-plan-subsummary">{progress}</p>'
@@ -9516,7 +9575,7 @@ def render_daily_plan(apps, return_event=None):
         missing_required = p.get('missing_required', [])
         if missing_required:
             st.warning(f'連携が確認できない必須単元が{len(missing_required)}件あります。単元がなくなっていないか確認してください。')
-        if visible_items and not pending_count:
+        if total_count and not pending_count:
             st.success('きょうの課題を ぜんぶクリア！')
             # 同期できずに前回の表示を使っているときは、メダルを渡さない。
             if not cached.get('sync_error'):
@@ -9532,12 +9591,16 @@ def render_daily_plan(apps, return_event=None):
             st.markdown(cm_plan_items_html(visible_items, {
                 key: cm_with_speech_speed(link) for key, link in links.items()
             }, closed=closed), unsafe_allow_html=True)
+            if parent_item:
+                st.markdown(cm_parent_study_item_html(len(visible_items) + 1, parent_day), unsafe_allow_html=True)
             gold = cm_gold_appeal_rows(
                 {**medal, 'source_app': item['source_app'], 'category_label': item.get('label') or item['menu_id']}
                 for item in visible_items for medal in item.get('medals', ())
             )
             render_gold_appeals(profile, gold, location='plan')
             st.caption('ボタンから単元を別タブで開きます。学習記録の同期後、戻ると達成状況を更新します。')
+        elif parent_item:
+            st.markdown(cm_parent_study_item_html(1, parent_day), unsafe_allow_html=True)
         else:
             st.info('今日の配分と学習状況から選べる課題がありません。')
         if p['missing_time'] or p['partial_time']:
