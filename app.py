@@ -939,6 +939,12 @@ def cm_is_review_effort(row):
     return row.get("source_app") == CM_PLAN_COMPLETE_SOURCE and row.get("category_key") == CM_REVIEW_EFFORT_KEY
 
 
+def cm_is_parent_question(row):
+    """親への質問のメダル（質＝親に質問した、説＝うまく説明できた）。わたすのは chokomana-parent-question（Supabase）。"""
+    return (row.get("source_app") == CM_PLAN_COMPLETE_SOURCE
+            and row.get("category_key") in ("parent_question_ask", "parent_question_explain"))
+
+
 def cm_review_effort_attempt_id(profile, studied_day):
     """同じ子・同じ学習日なら同じUUIDになり、二重付与されない。"""
     from uuid import NAMESPACE_URL, uuid5
@@ -1180,6 +1186,7 @@ def stamp_grid_html(rows: list[dict]) -> str:
         meta = ("はつおんの れんしゅう" if row.get("source_app") == "speech" else
                 "ログインボーナス" if cm_is_login_bonus(row) else
                 "きのうの 復習" if cm_is_review_effort(row) else
+                "親への質問" if cm_is_parent_question(row) else
                 "きょうやること ぜんぶ達成" if row.get("source_app") == CM_PLAN_COMPLETE_SOURCE else f"{subj} · {score}問")
         when = html.escape(jst_time(row.get("finished_at")))
         # ねばり金は、いつものメダルの代わりに見せる（保存している判定 grade は変えない）。
@@ -4544,7 +4551,7 @@ def render_stamp_book(rows: list[dict], target_day: date, truncated: bool, *, sp
     with st.expander("くわしい学習の記録"):
         details = [{
             "時刻": jst_time(r.get("finished_at")),
-            "教科": "発話練習" if r.get("source_app") == "speech" else "ログインボーナス" if cm_is_login_bonus(r) else "復習" if cm_is_review_effort(r) else "きょうやること" if r.get("source_app") == CM_PLAN_COMPLETE_SOURCE else SUBJECT_NAMES.get(str(r.get("source_app")), str(r.get("source_app") or "学習")),
+            "教科": "発話練習" if r.get("source_app") == "speech" else "ログインボーナス" if cm_is_login_bonus(r) else "復習" if cm_is_review_effort(r) else "親への質問" if cm_is_parent_question(r) else "きょうやること" if r.get("source_app") == CM_PLAN_COMPLETE_SOURCE else SUBJECT_NAMES.get(str(r.get("source_app")), str(r.get("source_app") or "学習")),
             "学習内容": str(r.get("category_label") or "学習"),
             "難易度": str(r.get("difficulty") or "—"),
             "正解数": f"{safe_int(r.get('correct_count'))} / {safe_int(r.get('total_count'))}",
