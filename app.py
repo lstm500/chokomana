@@ -7408,10 +7408,11 @@ def cm_plan_launch_links(items, apps, *, bets=None):
 
 
 # ── 金メダルを賭けて挑戦（2026-12-28） ─────────────────────────────────
-# 「はじめる」の下のボタンから始めると、持っている金メダルを1枚賭ける。最後までやると、賭けた1枚が戻り、その回のメダルが2倍（同じ色をもう1枚）。
+# 「はじめる」の下のボタンから始めると、持っている金メダルを1枚賭ける。最後までやると、その回のメダルが2倍（同じ色をもう1枚）。
+# ・投資の練習なので、賭けた1枚は最後までやっても戻らない（2026-12-28 変更）。戻るのは、アプリが開かず始まらなかったときなどだけ。
 # ・賭けの記録・判定・残高は public.cm_medal_bets と cm_medal_bets_day_v1 にまとめ、通信は1回。学習アプリ側の変更はない。
 #   賭けは、起動チケット（bet_gold）が使われた時点で始まる（ボタンを開いただけ・アプリが開かなかったときは賭けにならない）。
-# ・途中でやめた記録（abandoned）があれば没収。画面を閉じただけのときは、その日のうちに最後までやれば間に合う（日が変わったら没収）。
+# ・途中でやめた記録（abandoned）があれば報酬なし。画面を閉じただけのときは、その日のうちに最後までやれば間に合う。
 def cm_medal_bets(profile, day, *, refresh=False):
     key = (profile, day.isoformat())
     cached = st.session_state.get('cm_medal_bets')
@@ -7484,7 +7485,8 @@ def cm_medal_bet_html(item, bet, link, label):
             '<div class="cm-plan-bet-body"><div class="cm-plan-bet-box" role="dialog" aria-label="金メダルを賭ける確認">'
             '<strong>' + medal + 'を<ruby>賭<rt>か</rt></ruby>けますか？</strong>'
             '<div class="cm-plan-bet-rule"><ruby>代<rt>か</rt></ruby>わりに<ruby>報酬<rt>ほうしゅう</rt></ruby>が2<ruby>倍<rt>ばい</rt></ruby>になります。'
-            '<small><ruby>途中<rt>とちゅう</rt></ruby>でやめると、<ruby>賭<rt>か</rt></ruby>けたメダルは なくなります。</small></div>'
+            '<small><ruby>賭<rt>か</rt></ruby>けた' + medal + 'は <ruby>戻<rt>もど</rt></ruby>りません。<br>'
+            '<ruby>途中<rt>とちゅう</rt></ruby>でやめると、<ruby>報酬<rt>ほうしゅう</rt></ruby>も もらえません。</small></div>'
             '<a class="cm-plan-launch cm-plan-bet-go" data-menu="' + html.escape(item['menu_id'], quote=True) + '" data-source="' + html.escape(item['source_app'], quote=True)
             + '" aria-label="' + label + 'を金メダル1枚を賭けてはじめる" href="' + html.escape(link, quote=True)
             + '" target="_blank" rel="noopener noreferrer"><span>はい、<ruby>賭<rt>か</rt></ruby>けて はじめる <span aria-hidden="true">↗</span></span></a>'
