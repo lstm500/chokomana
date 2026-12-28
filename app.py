@@ -704,7 +704,7 @@ def cm_show_plan_complete(profile):
 
 
 # ログインボーナス：6:00〜12:59のログインで「朝」、13:00〜19:59のログインで「夕方」のメダルを1日1枚ずつ記録する。
-# 20:00〜翌6:00はお休みモードなので対象外。
+# お休みモード（みまもりで設定した朝・夜のおやすみタイム。初期値は夜20:00〜翌6:00のみ）のあいだは対象外。
 # 朝・夕方はそれぞれ別に連続日数を数える。7日連続ごとに金、その週（月〜金）の平日5日を全部ログインした日は銀。
 # 金と銀が同じ日に重なったときは両方を記録する。どちらでもない日は白。
 CM_LOGIN_SLOTS = {
@@ -4810,19 +4810,82 @@ def _day_transition() -> None:
         st.session_state.cm_sleeping = sleeping
         _invalidate_today()
         st.rerun()
-    # 開いたまま20:00や6:00をまたいだときも、お休みモードの切り替えを画面に反映する。
+    # 開いたままおやすみタイムの開始・終了をまたいだときも、お休みモードの切り替えを画面に反映する。
     if st.session_state.get("cm_sleeping", sleeping) != sleeping:
         st.session_state.cm_sleeping = sleeping
         st.rerun()
 
 
-# お休みモード：20:00〜翌6:00は集約アプリを使えないようにし、眠ることをすすめる画面だけを出す。
-CM_SLEEP_START_HOUR = 20
-CM_SLEEP_END_HOUR = 6
+# お休みモード：おやすみタイムのあいだは集約アプリを使えないようにし、休むことをすすめる画面だけを出す。
+# 時間はみまもりで設定する（JSTの0時からの分）。朝は開始=終了なら「なし」。夜は日付をまたぐ。
+# 初期値は今までと同じ「夜20:00〜翌6:00のみ」。
+CM_REST_DEFAULT = {"morning": (0, 0), "night": (1200, 360)}
+CM_REST_CACHE_SECONDS = 300  # 設定の読み込みは5分に1回だけ（通信を増やさない）
+CM_REST_RETRY_SECONDS = 60   # 読めなかったときは、今までの値のまま1分後に読み直す
+
+
+def cm_rest_times(profile=None):
+    """みまもりで設定したおやすみタイム {"morning": (開始, 終了), "night": (開始, 終了)}。読めないときは前回の値か初期値。"""
+    profile = profile or st.session_state.get("cm_profile")
+    if not profile:
+        return CM_REST_DEFAULT
+    cached = st.session_state.get("cm_rest_cache")
+    now = datetime.now(timezone.utc)
+    if isinstance(cached, dict) and cached.get("profile") == profile and cached.get("until") and cached["until"] > now:
+        return cached["value"]
+    value = dict(cached["value"]) if isinstance(cached, dict) and cached.get("profile") == profile else dict(CM_REST_DEFAULT)
+    ttl = CM_REST_RETRY_SECONDS
+    try:
+        rows = cm_account_request("GET", "/rest/v1/chokomana_learner_settings", params={
+            "profile_id": "eq." + profile, "limit": "1",
+            "select": "rest_morning_start,rest_morning_end,rest_night_start,rest_night_end"}) or []
+        ttl = CM_REST_CACHE_SECONDS
+        value = dict(CM_REST_DEFAULT)
+        if isinstance(rows, list) and rows:
+            ms, me = safe_int(rows[0].get("rest_morning_start"), -1), safe_int(rows[0].get("rest_morning_end"), -1)
+            ns, ne = safe_int(rows[0].get("rest_night_start"), -1), safe_int(rows[0].get("rest_night_end"), -1)
+            if 0 <= ne < ns <= 1440:
+                value["night"] = (ns, ne)
+            if 0 <= ms < me <= 1440:
+                value["morning"] = (ms, me)
+    except RuntimeError:
+        pass
+    st.session_state["cm_rest_cache"] = {"profile": profile, "value": value, "until": now + timedelta(seconds=ttl)}
+    return value
+
+
+def cm_rest_slot(now):
+    """いまが、どのおやすみタイムか（"morning"／"night"）。おやすみタイムでなければ None。"""
+    rest = cm_rest_times()
+    minutes = now.hour * 60 + now.minute
+    night_start, night_end = rest["night"]
+    if minutes >= night_start or minutes < night_end:
+        return "night"
+    morning_start, morning_end = rest["morning"]
+    if morning_start <= minutes < morning_end:
+        return "morning"
+    return None
 
 
 def cm_is_sleep_time(now):
-    return now.hour >= CM_SLEEP_START_HOUR or now.hour < CM_SLEEP_END_HOUR
+    return cm_rest_slot(now) is not None
+
+
+def cm_rest_clock_html(minutes):
+    """子ども向けの時刻（例：夜8時、朝6時30分）。ふりがな付き。"""
+    hour, minute = (minutes // 60) % 24, minutes % 60
+    if 4 <= hour < 11:
+        period = '<ruby>朝<rt>あさ</rt></ruby>'
+    elif 11 <= hour < 16:
+        period = '<ruby>昼<rt>ひる</rt></ruby>'
+    elif 16 <= hour < 18:
+        period = '<ruby>夕方<rt>ゆうがた</rt></ruby>'
+    else:
+        period = '<ruby>夜<rt>よる</rt></ruby>'
+    text = period + str(hour % 12 or 12) + '<ruby>時<rt>じ</rt></ruby>'
+    if minute:
+        text += str(minute) + '<ruby>分<rt>' + ('ぷん' if minute % 10 in (0, 1, 3, 4, 6, 8) else 'ふん') + '</rt></ruby>'
+    return text
 
 
 CM_SLEEP_UNLOCK_SECONDS = 600  # 管理アプリ（みまもり）のPIN解除と同じ10分間
@@ -4898,29 +4961,33 @@ def render_sleep_unlocked_notice(profile) -> None:
             st.rerun()
 
 
-def render_sleep_mode() -> None:
+def render_sleep_mode(slot="night") -> None:
     # 文の途中や「す。」「い。」だけが次の行に残らないよう、1文ずつ段落にし、
     # 文節ごとに改行しないかたまり（inline-block）にして、文節の切れ目だけで折り返す。
     def line(*phrases):
         return ('<p style="margin:0 0 10px;line-height:2.05">'
                 + " ".join(f'<span style="display:inline-block;white-space:nowrap">{p}</span>' for p in phrases)
                 + '</p>')
+    night = slot != "morning"
+    start, end = cm_rest_times()["night" if night else "morning"]
+    start_html, end_html = cm_rest_clock_html(start), cm_rest_clock_html(end)
     st.markdown(
         '<div style="margin:18px 0;padding:28px 16px;border-radius:24px;background:#1f2f4d;color:#f3f1e4;'
         'text-align:center;word-break:keep-all;overflow-wrap:normal">'
-        '<div style="font-size:60px;line-height:1.2" aria-hidden="true">🌙</div>'
+        '<div style="font-size:60px;line-height:1.2" aria-hidden="true">' + ("🌙" if night else "☕") + '</div>'
         '<p style="font-size:clamp(22px,6vw,30px);font-weight:850;line-height:2.1;margin:8px 0 12px;color:#fff6cf">'
         '<span style="display:inline-block;white-space:nowrap">お<ruby>休<rt>やす</rt></ruby>みの</span> '
         '<span style="display:inline-block;white-space:nowrap"><ruby>時間<rt>じかん</rt></ruby>だよ</span></p>'
         '<div style="font-size:clamp(16px,4.4vw,19px);font-weight:700;color:#f3f1e4">'
-        + line('<ruby>夜<rt>よる</rt></ruby>8<ruby>時<rt>じ</rt></ruby>から',
-               '<ruby>朝<rt>あさ</rt></ruby>6<ruby>時<rt>じ</rt></ruby>までは',
+        + line(start_html + 'から', end_html + 'までは',
                'お<ruby>休<rt>やす</rt></ruby>みモードです。')
-        + line('ぐっすり', '<ruby>寝<rt>ね</rt></ruby>ると、', '<ruby>体<rt>からだ</rt></ruby>も',
-               '<ruby>頭<rt>あたま</rt></ruby>も', '<ruby>元気<rt>げんき</rt></ruby>になるよ。')
-        + line('<ruby>朝<rt>あさ</rt></ruby>6<ruby>時<rt>じ</rt></ruby>から', 'また',
+        + (line('ぐっすり', '<ruby>寝<rt>ね</rt></ruby>ると、', '<ruby>体<rt>からだ</rt></ruby>も',
+                '<ruby>頭<rt>あたま</rt></ruby>も', '<ruby>元気<rt>げんき</rt></ruby>になるよ。') if night
+           else line('<ruby>目<rt>め</rt></ruby>と', '<ruby>頭<rt>あたま</rt></ruby>を',
+                     '<ruby>休<rt>やす</rt></ruby>めよう。'))
+        + line(end_html + 'から', 'また',
                '<ruby>使<rt>つか</rt></ruby>えるよ。')
-        + line('おやすみなさい。')
+        + (line('おやすみなさい。') if night else '')
         + '</div></div>', unsafe_allow_html=True)
 
 CM_PREVIEW_APP_IDS = ("kotoba", "soroban", "geometry", "english")
@@ -4984,7 +5051,7 @@ def main() -> None:
     sleep_profile = st.session_state.get("cm_profile")
     if cm_sleep_active(now_jst()):
         st.session_state.cm_sleeping = True
-        render_sleep_mode()
+        render_sleep_mode(cm_rest_slot(now_jst()) or "night")
         render_sleep_unlock(sleep_profile)
         return
     st.session_state.cm_sleeping = False
