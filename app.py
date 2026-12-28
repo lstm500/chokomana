@@ -7451,7 +7451,8 @@ CM_MEDAL_BET_CSS = """<style>
 .cm-plan-bet-body{position:fixed;inset:0;z-index:1000000;display:flex;align-items:center;justify-content:center;padding:18px;background:#1d2b2acc}
 .cm-plan-bet-box{box-sizing:border-box;width:100%;max-width:360px;max-height:90vh;overflow:auto;background:#fffaf0;border:2px solid #d8a93a;border-radius:20px;padding:20px 18px;color:#4d3a10;font-size:16px;line-height:2.1;text-align:center;box-shadow:0 12px 40px #0005}
 .cm-plan-bet-box strong{display:block;font-size:20px;line-height:2;color:#6b4a00}
-.cm-plan-bet-rule{margin:4px 0 12px;font-size:15px}
+.cm-plan-bet-rule{margin:4px 0 12px;font-size:17px}
+.cm-plan-bet-rule small{display:block;font-size:13px;color:#7a6a45}
 .cm-plan-bet-no{box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:10px;border:1px solid #b9c4bf;border-radius:11px;background:#fff;color:#33504a;font-size:16px;font-weight:700;cursor:pointer}
 .cm-plan-bet-no:focus-visible{outline:3px solid #86b5a3;outline-offset:3px}
 .stApp .cm-plan-item .cm-plan-bet-box a.cm-plan-launch.cm-plan-bet-go{min-height:56px;font-size:16px}
@@ -7461,7 +7462,7 @@ CM_MEDAL_BET_CSS = """<style>
 </style>"""
 
 
-def cm_medal_bet_html(item, bet, link, gold, label):
+def cm_medal_bet_html(item, bet, link, label):
     """「はじめる」の下に出す：賭けるボタン（押すと、賭けるかどうかの確認が画面の中央に出る）と、いまの賭けの状態。"""
     medal = '<ruby>金<rt>きん</rt></ruby>メダル'
     state = ''
@@ -7481,10 +7482,9 @@ def cm_medal_bet_html(item, bet, link, gold, label):
     return (state + '<details class="cm-plan-bet"><summary><span>🥇 1<ruby>枚<rt>まい</rt></ruby><ruby>賭<rt>か</rt></ruby>けて はじめる</span>'
             '<small>ごほうび2<ruby>倍<rt>ばい</rt></ruby></small></summary>'
             '<div class="cm-plan-bet-body"><div class="cm-plan-bet-box" role="dialog" aria-label="金メダルを賭ける確認">'
-            '<strong>' + medal + 'を1<ruby>枚<rt>まい</rt></ruby> <ruby>賭<rt>か</rt></ruby>けますか？</strong>'
-            '<div class="cm-plan-bet-rule"><ruby>最後<rt>さいご</rt></ruby>までやると、もらえるメダルが2<ruby>倍<rt>ばい</rt></ruby>。<br>'
-            '<ruby>途中<rt>とちゅう</rt></ruby>でやめると、<ruby>賭<rt>か</rt></ruby>けた' + medal + 'は なくなります。<br>'
-            '<ruby>今<rt>いま</rt></ruby><ruby>持<rt>も</rt></ruby>っている' + medal + '：' + str(gold) + '<ruby>枚<rt>まい</rt></ruby></div>'
+            '<strong>' + medal + 'を<ruby>賭<rt>か</rt></ruby>けますか？</strong>'
+            '<div class="cm-plan-bet-rule"><ruby>代<rt>か</rt></ruby>わりに<ruby>報酬<rt>ほうしゅう</rt></ruby>が2<ruby>倍<rt>ばい</rt></ruby>になります。'
+            '<small><ruby>途中<rt>とちゅう</rt></ruby>でやめると、<ruby>賭<rt>か</rt></ruby>けたメダルは なくなります。</small></div>'
             '<a class="cm-plan-launch cm-plan-bet-go" data-menu="' + html.escape(item['menu_id'], quote=True) + '" data-source="' + html.escape(item['source_app'], quote=True)
             + '" aria-label="' + label + 'を金メダル1枚を賭けてはじめる" href="' + html.escape(link, quote=True)
             + '" target="_blank" rel="noopener noreferrer"><span>はい、<ruby>賭<rt>か</rt></ruby>けて はじめる <span aria-hidden="true">↗</span></span></a>'
@@ -9550,7 +9550,7 @@ def cm_plan_items_html(items, links=None, *, closed=False, bets=None, bet_links=
             cm_support_html(menu_support,item.get('menu_id'),item['source_app'],unread_only=True)+
             cm_support_html(question_support,item.get('plan_item_id'),item['source_app'],unread_only=True)+
             ''.join(cm_support_html(attempt_support,a,item['source_app'],unread_only=True) for a in item.get('completed_attempts',[]) if isinstance(a,str))+
-            '<div class="cm-plan-action">'+action+(cm_medal_bet_html(item,bets['items'].get(item['plan_item_id']),bet_links.get(item['plan_item_id']),bets['gold'],label) if bets else '')+'</div>'+
+            '<div class="cm-plan-action">'+action+(cm_medal_bet_html(item,bets['items'].get(item['plan_item_id']),bet_links.get(item['plan_item_id']),label) if bets else '')+'</div>'+
             '</li>')
         detail_parts.append('<div class="cm-plan-detail"><strong>'+str(n)+'. '+source+' · '+label+'</strong><p>'+reason+' · '+basis+'</p><p>開き方：'+steps+'</p></div>')
     return '<ol class="cm-plan-list">'+''.join(parts)+'</ol>'+('<details class="cm-plan-help cm-plan-all-details"><summary>課題の詳細・開き方</summary>'+''.join(detail_parts)+'</details>' if parts else '')
