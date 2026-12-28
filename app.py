@@ -5991,7 +5991,8 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
     'mm1','mm2','mm3','md1','md2','md3','a1','a2','a3'))
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
-CM_PLANNER_VERSION = 'adaptive-22-focus-first'
+# 2026-12-28：「親と学習」を時間の設定から外した。版を上げて、作成済みの今日の分にも反映する（選んだ課題は残し、増えた時間の分だけ足す）。
+CM_PLANNER_VERSION = 'adaptive-23-parent-study-outside-time'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
