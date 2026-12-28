@@ -9189,7 +9189,8 @@ def cm_parent_study_item_html(number, state):
 # ・国語は同じ問題、算数は同じ種類の別の問題、そろばんは同じ単元の数を変えた問題を出す（出す問題は各アプリが選ぶ）。
 # ・算数・そろばんは、教えたあとにふだんの回で同じ種類・単元へ答えていれば、確かめ済みとして出さない。
 CM_PARENT_REVIEW_SOURCES = ('kotoba', 'geometry', 'soroban')
-CM_PARENT_REVIEW_QUESTION_MS = 30000
+# 1問の見込みは1分（実績：算数6問で約6分、そろばん5問で約4分）。
+CM_PARENT_REVIEW_QUESTION_MS = 60000
 
 
 def cm_parent_review_items(profile, day, sources, *, refresh=False):
@@ -9477,6 +9478,10 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         review = old['soroban_review']
     if review_enabled and review:
         committed['soroban'] = committed.get('soroban', 0) + CM_SOROBAN_REVIEW_MS
+    # 親と学習の復習（復習-国語 など）の時間も、目安の時間に入れる。その分だけ、選ぶ単元が減る（2026-12-29）。
+    for review_item in cm_parent_review_items(profile, today, ready - excluded_sources):
+        if review_item['source_app'] in enabled_sources:
+            committed[review_item['source_app']] = committed.get(review_item['source_app'], 0) + review_item['duration_ms']
     eligible_sources = {candidate['source_app'] for candidate in candidates}
     # 重点（と、ときどき「次の級へ」）を先に入れ、残りの時間だけをこれまでどおり教科の配分で選ぶ。
     reserved = [] if day_complete else cm_plan_reserve(candidates, set(items), committed, target, balance,
