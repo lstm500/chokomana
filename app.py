@@ -7408,7 +7408,7 @@ def cm_plan_launch_links(items, apps, *, bets=None):
 
 
 # ── 金メダルを賭けて挑戦（2026-12-28） ─────────────────────────────────
-# 「はじめる」の下のボタンから始めると、持っている金メダルを1枚賭ける。最後までやると、その回のメダルが、金なら3倍（あと2枚）、銀・銅・白なら2倍（あと1枚）。
+# 「はじめる」の下のボタンから始めると、持っている金メダルを1枚賭ける。最後までやると、その回のメダルが、金なら3倍（あと2枚）、銀なら2倍（あと1枚）。銅・白は1枚のまま。
 # ・投資の練習なので、賭けた1枚は最後までやっても戻らない（2026-12-28 変更）。戻るのは、アプリが開かず始まらなかったときなどだけ。
 # ・賭けの記録・判定・残高は public.cm_medal_bets と cm_medal_bets_day_v1 にまとめ、通信は1回。学習アプリ側の変更はない。
 #   賭けは、起動チケット（bet_gold）が使われた時点で始まる（ボタンを開いただけ・アプリが開かなかったときは賭けにならない）。
@@ -7472,8 +7472,10 @@ def cm_medal_bet_html(item, bet, link, label):
         state = ('<div class="cm-plan-bet-state">🥇 ごほうびを <ruby>確認中<rt>かくにんちゅう</rt></ruby></div>' if item.get('done')
                  else '<div class="cm-plan-bet-state">🥇 ' + medal + '1<ruby>枚<rt>まい</rt></ruby>を<ruby>賭<rt>か</rt></ruby>けて <ruby>挑戦中<rt>ちょうせんちゅう</rt></ruby></div>')
     elif status == 'won' and bet.get('bonus_grade') in GRADE_NAMES:
-        state = ('<div class="cm-plan-bet-state">🎉 ごほうび' + ('3' if bet['bonus_grade'] == 'gold' else '2') + '<ruby>倍<rt>ばい</rt></ruby>！ ' + html.escape(GRADE_NAMES[bet['bonus_grade']])
-                 + 'メダルを もう' + ('2' if bet['bonus_grade'] == 'gold' else '1') + '<ruby>枚<rt>まい</rt></ruby>ゲット</div>')
+        extra = safe_int(bet.get('bonus_count'))
+        state = ('<div class="cm-plan-bet-state lost">' + html.escape(GRADE_NAMES[bet['bonus_grade']]) + 'メダルなので 1<ruby>枚<rt>まい</rt></ruby>のまま。<ruby>賭<rt>か</rt></ruby>けた' + medal + 'は なくなりました</div>'
+                 if extra < 1 else '<div class="cm-plan-bet-state">🎉 ごほうび' + str(extra + 1) + '<ruby>倍<rt>ばい</rt></ruby>！ ' + html.escape(GRADE_NAMES[bet['bonus_grade']])
+                 + 'メダルを もう' + str(extra) + '<ruby>枚<rt>まい</rt></ruby>ゲット</div>')
     elif status == 'lost' and not item.get('done'):
         state = '<div class="cm-plan-bet-state lost"><ruby>途中<rt>とちゅう</rt></ruby>でやめたので、<ruby>賭<rt>か</rt></ruby>けた' + medal + 'は なくなりました</div>'
     elif status == 'returned' and not item.get('done'):
@@ -7481,11 +7483,11 @@ def cm_medal_bet_html(item, bet, link, label):
     if not link:
         return state
     return (state + '<details class="cm-plan-bet"><summary><span>🥇 1<ruby>枚<rt>まい</rt></ruby><ruby>賭<rt>か</rt></ruby>けて はじめる</span>'
-            '<small>ごほうび <ruby>金<rt>きん</rt></ruby>3<ruby>倍<rt>ばい</rt></ruby>・ほか2<ruby>倍<rt>ばい</rt></ruby></small></summary>'
+            '<small>ごほうび <ruby>金<rt>きん</rt></ruby>3<ruby>倍<rt>ばい</rt></ruby>・<ruby>銀<rt>ぎん</rt></ruby>2<ruby>倍<rt>ばい</rt></ruby></small></summary>'
             '<div class="cm-plan-bet-body"><div class="cm-plan-bet-box" role="dialog" aria-label="金メダルを賭ける確認">'
             '<strong>' + medal + 'を<ruby>賭<rt>か</rt></ruby>けますか？</strong>'
-            '<div class="cm-plan-bet-rule"><ruby>代<rt>か</rt></ruby>わりに<ruby>報酬<rt>ほうしゅう</rt></ruby>が<br>' + medal + 'なら3<ruby>倍<rt>ばい</rt></ruby>、<br>ほかのメダルなら2<ruby>倍<rt>ばい</rt></ruby>になります。'
-            '<small><ruby>賭<rt>か</rt></ruby>けた' + medal + 'は <ruby>戻<rt>もど</rt></ruby>りません。<br>'
+            '<div class="cm-plan-bet-rule"><ruby>代<rt>か</rt></ruby>わりに<ruby>報酬<rt>ほうしゅう</rt></ruby>が<br>' + medal + 'なら3<ruby>倍<rt>ばい</rt></ruby>、<br><ruby>銀<rt>ぎん</rt></ruby>メダルなら2<ruby>倍<rt>ばい</rt></ruby>になります。'
+            '<small><ruby>銅<rt>どう</rt></ruby>・<ruby>白<rt>しろ</rt></ruby>メダルは 1<ruby>枚<rt>まい</rt></ruby>のままです。<br><ruby>賭<rt>か</rt></ruby>けた' + medal + 'は <ruby>戻<rt>もど</rt></ruby>りません。<br>'
             '<ruby>途中<rt>とちゅう</rt></ruby>でやめると、<ruby>報酬<rt>ほうしゅう</rt></ruby>も もらえません。</small></div>'
             '<a class="cm-plan-launch cm-plan-bet-go" data-menu="' + html.escape(item['menu_id'], quote=True) + '" data-source="' + html.escape(item['source_app'], quote=True)
             + '" aria-label="' + label + 'を金メダル1枚を賭けてはじめる" href="' + html.escape(link, quote=True)
