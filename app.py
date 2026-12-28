@@ -7448,9 +7448,13 @@ CM_MEDAL_BET_CSS = """<style>
 .cm-plan-bet>summary::-webkit-details-marker{display:none}
 .cm-plan-bet>summary small{font-size:11px;font-weight:700}
 .cm-plan-bet>summary:focus-visible{outline:3px solid #86b5a3;outline-offset:3px}
-.cm-plan-bet[open]>summary{border-radius:11px 11px 0 0}
-.cm-plan-bet-body{border:1px solid #d8a93a;border-top:0;border-radius:0 0 11px 11px;background:#fffaf0;padding:8px;color:#4d3a10;font-size:12.5px;line-height:2}
-.cm-plan-bet-body p{margin:0 0 6px;font-size:inherit;line-height:inherit}
+.cm-plan-bet-body{position:fixed;inset:0;z-index:1000000;display:flex;align-items:center;justify-content:center;padding:18px;background:#1d2b2acc}
+.cm-plan-bet-box{box-sizing:border-box;width:100%;max-width:360px;max-height:90vh;overflow:auto;background:#fffaf0;border:2px solid #d8a93a;border-radius:20px;padding:20px 18px;color:#4d3a10;font-size:16px;line-height:2.1;text-align:center;box-shadow:0 12px 40px #0005}
+.cm-plan-bet-box strong{display:block;font-size:20px;line-height:2;color:#6b4a00}
+.cm-plan-bet-rule{margin:4px 0 12px;font-size:15px}
+.cm-plan-bet-no{box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;margin-top:10px;border:1px solid #b9c4bf;border-radius:11px;background:#fff;color:#33504a;font-size:16px;font-weight:700;cursor:pointer}
+.cm-plan-bet-no:focus-visible{outline:3px solid #86b5a3;outline-offset:3px}
+.stApp .cm-plan-item .cm-plan-bet-box a.cm-plan-launch.cm-plan-bet-go{min-height:56px;font-size:16px}
 .stApp .cm-plan-item a.cm-plan-launch.cm-plan-bet-go,.stApp .cm-plan-item a.cm-plan-launch.cm-plan-bet-go:visited{background:#b57b00;border-color:#b57b00;color:#fff!important;-webkit-text-fill-color:#fff!important}
 .cm-plan-bet-state{margin:8px 0 0;font-size:12.5px;font-weight:800;line-height:1.9;color:#7a5600}
 .cm-plan-bet-state.lost{color:#6a737b;font-weight:600}
@@ -7458,7 +7462,7 @@ CM_MEDAL_BET_CSS = """<style>
 
 
 def cm_medal_bet_html(item, bet, link, gold, label):
-    """「はじめる」の下に出す：賭けるボタン（押すと決まりと開始ボタンが開く）と、いまの賭けの状態。"""
+    """「はじめる」の下に出す：賭けるボタン（押すと、賭けるかどうかの確認が画面の中央に出る）と、いまの賭けの状態。"""
     medal = '<ruby>金<rt>きん</rt></ruby>メダル'
     state = ''
     status = (bet or {}).get('status')
@@ -7475,13 +7479,16 @@ def cm_medal_bet_html(item, bet, link, gold, label):
     if not link:
         return state
     return (state + '<details class="cm-plan-bet"><summary><span>🥇 1<ruby>枚<rt>まい</rt></ruby><ruby>賭<rt>か</rt></ruby>けて はじめる</span>'
-            '<small>ごほうび2<ruby>倍<rt>ばい</rt></ruby></small></summary><div class="cm-plan-bet-body">'
-            '<p><ruby>最後<rt>さいご</rt></ruby>までやると、もらえるメダルが2<ruby>倍<rt>ばい</rt></ruby>。<br>'
+            '<small>ごほうび2<ruby>倍<rt>ばい</rt></ruby></small></summary>'
+            '<div class="cm-plan-bet-body"><div class="cm-plan-bet-box" role="dialog" aria-label="金メダルを賭ける確認">'
+            '<strong>' + medal + 'を1<ruby>枚<rt>まい</rt></ruby> <ruby>賭<rt>か</rt></ruby>けますか？</strong>'
+            '<div class="cm-plan-bet-rule"><ruby>最後<rt>さいご</rt></ruby>までやると、もらえるメダルが2<ruby>倍<rt>ばい</rt></ruby>。<br>'
             '<ruby>途中<rt>とちゅう</rt></ruby>でやめると、<ruby>賭<rt>か</rt></ruby>けた' + medal + 'は なくなります。<br>'
-            '<ruby>持<rt>も</rt></ruby>っている' + medal + '：' + str(gold) + '<ruby>枚<rt>まい</rt></ruby></p>'
+            '<ruby>今<rt>いま</rt></ruby><ruby>持<rt>も</rt></ruby>っている' + medal + '：' + str(gold) + '<ruby>枚<rt>まい</rt></ruby></div>'
             '<a class="cm-plan-launch cm-plan-bet-go" data-menu="' + html.escape(item['menu_id'], quote=True) + '" data-source="' + html.escape(item['source_app'], quote=True)
             + '" aria-label="' + label + 'を金メダル1枚を賭けてはじめる" href="' + html.escape(link, quote=True)
-            + '" target="_blank" rel="noopener noreferrer"><ruby>賭<rt>か</rt></ruby>けて はじめる <span aria-hidden="true">↗</span></a></div></details>')
+            + '" target="_blank" rel="noopener noreferrer"><span>はい、<ruby>賭<rt>か</rt></ruby>けて はじめる <span aria-hidden="true">↗</span></span></a>'
+            '<div class="cm-plan-bet-no" role="button" tabindex="0">やめておく</div></div></div></details>')
 
 
 def cm_analysis_units(catalog, events, stamps, source, profile):
@@ -9566,6 +9573,18 @@ try {
  function onLaunch(event) {
   if (event.target?.closest?.('a.cm-subject, a.cm-plan-launch')) launched = true;
  }
+ // 金メダルを賭ける確認：「やめておく」・まわりの暗い所・Esc で閉じる。はじめたときも閉じる。
+ function onBet(event) {
+  const target = event.target, box = target?.closest?.('.cm-plan-bet');
+  if (event.type === 'keydown') {
+   if (event.key === 'Escape') doc.querySelectorAll('.cm-plan-bet[open]').forEach(d => d.removeAttribute('open'));
+   else if ((event.key === 'Enter' || event.key === ' ') && target?.closest?.('.cm-plan-bet-no')) { event.preventDefault(); box?.removeAttribute('open'); }
+   return;
+  }
+  if (!box) return;
+  if (target.closest('.cm-plan-bet-no') || target.classList.contains('cm-plan-bet-body')) box.removeAttribute('open');
+  else if (target.closest('.cm-plan-bet-go')) setTimeout(() => box.removeAttribute('open'), 300);
+ }
  function onVisible() {
   if (!isVisible()) { clearTimeout(retryTimer); return; }
   if (!launched) return;
@@ -9579,9 +9598,13 @@ try {
  parent.__cmPlanReturnCleanup?.();
  doc.addEventListener('visibilitychange', onVisible);
  doc.addEventListener('click', onLaunch, true);
+ doc.addEventListener('click', onBet);
+ doc.addEventListener('keydown', onBet);
  parent.__cmPlanReturnCleanup = () => {
   doc.removeEventListener('visibilitychange', onVisible);
   doc.removeEventListener('click', onLaunch, true);
+  doc.removeEventListener('click', onBet);
+  doc.removeEventListener('keydown', onBet);
   clearTimeout(retryTimer);
  };
  window.addEventListener('message', event => {
