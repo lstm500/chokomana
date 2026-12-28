@@ -8971,7 +8971,8 @@ def cm_review_plan_item(review):
 
 # ── 親と学習（2026-12-25） ─────────────────────────────────────────────
 # みまもりの「親と学習しようリスト」に未対応の問題がある日は、「きょう やること」に「親と学習」を1項目入れる。
-# ・15分として扱う：その日のアプリ学習の目安時間から15分を引いて課題を選び、達成済みになったら学習済みに15分を足す。
+# ・「きょう やること」の時間の設定には入れない（2026-12-28）：目安時間は自分でやる単元だけに使う。親と学習の分は、目安からも学習済みからも残り時間からも外す。
+#   （2026-12-25〜27 は15分として目安から引いていた。夕方までに自分の分を終え、夕方は親と学習に専念する進め方に合わせて変更。）
 # ・達成済みにするのは保護者（みまもりの「達成済みにする」、または「一緒にやった」を押したとき）。本体からは押せない。
 # ・予定・達成の記録は public.cm_parent_study_days（1日1行）。読み書きは cm_parent_study_day_v1 にまとめ、通信は1回。
 CM_PARENT_STUDY_MS = 15 * 60000
@@ -9182,8 +9183,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     extras = analysis.get('legacy_medal_ms_by_source', {})
     spent = cm_plan_subject_time(events, menus, profile, today, max(0, analysis['spent_ms']-sum(extras.values())))
     spent = {source: amount + extras.get(source, 0) for source, amount in spent.items()}
-    # 「親と学習」の予定がある日は、その15分をアプリ学習の目安から引く。
-    target = max(0, int(round(age * minutes_per_age * 60000)) - cm_parent_study_ms(cm_parent_study_day(profile, today, refresh=refresh)))
+    # 目安時間は、自分でやる単元だけに使う（「親と学習」の分は引かない）。
+    target = max(0, int(round(age * minutes_per_age * 60000)))
     remaining = max(0, target - analysis['spent_ms'])
     reached = analysis['spent_ms'] >= target * .95
     for menu in menus:
@@ -9702,18 +9703,18 @@ def render_daily_plan(apps, return_event=None):
         parent_ms = cm_parent_study_ms(parent_day)
         parent_item = parent_ms > 0
         parent_done = bool(parent_item and parent_day.get('done'))
+        # 残り時間・学習済みは、自分でやる単元の分だけ（「親と学習」は件数には数えるが、時間には入れない）。
         planned_ms = (p['planned_ms'] + (CM_SOROBAN_REVIEW_MS if review_visible and not review['result'] else 0)
-                      + (parent_ms if parent_item and not parent_done else 0)
                       + sum(item['duration_ms'] for item in parent_reviews if not item['done']))
         total_count = len(visible_items) + int(parent_item)
         completed = sum(bool(item['done']) for item in visible_items) + int(parent_done)
         pending_count = total_count - completed
         minutes_per_age=p.get('minutes_per_year',CM_DEFAULT_MINUTES_PER_AGE)
-        summary=f'<p class="cm-plan-summary">{age}歳 × {cm_fmt_num(minutes_per_age)}分 · 目安{cm_fmt_num(age*minutes_per_age)}分 <span>学習済み {cm_minutes(p["spent_ms"] + (parent_ms if parent_done else 0))}分</span></p>'
+        summary=f'<p class="cm-plan-summary">{age}歳 × {cm_fmt_num(minutes_per_age)}分 · 目安{cm_fmt_num(age*minutes_per_age)}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
         if total_count:
             progress = f'達成 {completed}／{total_count}件'
             if pending_count:
-                progress += f' · 残り{pending_count}件（約{cm_minutes(planned_ms)}分）'
+                progress += f' · 残り{pending_count}件' + (f'（約{cm_minutes(planned_ms)}分）' if planned_ms > 0 else '')
             summary += f'<p class="cm-plan-subsummary">{progress}</p>'
         st.markdown(summary,unsafe_allow_html=True)
         missing_required = p.get('missing_required', [])
