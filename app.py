@@ -634,6 +634,63 @@ def cm_check_plan_complete(profile, target_day):
     st.session_state[key] = True
     if result:
         st.session_state["cm_plan_complete_popup"] = {"profile": profile, "count": len(result[0]), "streak": result[1]}
+    else:
+        # みまもりの操作で、先にサーバーがメダルを記録していた日は、ここでお祝いを出す。
+        cm_claim_plan_complete_notice(profile)
+
+
+# みまもりで「親と学習」を達成にした時点で全部達成なら、サーバー（cm_plan_complete_award_v1）が金メダルを記録する（2026-12-29）。
+# そのお祝いは、次に本体を開いたときに1回だけ出す（翌日以降でもよい）。まだ出していない分は cm_plan_complete_notices に残る。
+CM_PLAN_COMPLETE_NOTICES = "/rest/v1/cm_plan_complete_notices"
+
+
+def cm_claim_plan_complete_notice(profile):
+    """まだお祝いしていない日を、古いほうから1日分だけ受け取る。あれば True、なければ False、読めなければ None。"""
+    try:
+        rows = cm_account_request("GET", CM_PLAN_COMPLETE_NOTICES, params={
+            "profile_id": "eq." + profile, "shown_at": "is.null", "select": "study_date",
+            "order": "study_date", "limit": "1"}) or []
+        if not rows:
+            return False
+        # 2台で同時に開いても、出すのは先に受け取った1台だけ。
+        claimed = cm_account_request("PATCH", CM_PLAN_COMPLETE_NOTICES, {"shown_at": datetime.now(timezone.utc).isoformat()}, {
+            "profile_id": "eq." + profile, "study_date": "eq." + str(rows[0]["study_date"])[:10], "shown_at": "is.null",
+            "select": "study_date,medals,streak"}, "return=representation") or []
+    except RuntimeError as exc:
+        cm_diag_record("operation", "cm_plan_complete_notice", status="error", error=exc)
+        return None  # 読めなかったときは、次に画面を表示したときにもう一度試す。
+    if not claimed:
+        return False
+    st.session_state["cm_plan_complete_popup"] = {
+        "profile": profile, "count": max(1, safe_int(claimed[0].get("medals"), 1)),
+        "streak": max(1, safe_int(claimed[0].get("streak"), 1)), "day": str(claimed[0]["study_date"])[:10]}
+    return True
+
+
+def cm_check_plan_complete_notice(profile):
+    """本体を開いたときに1回だけ確かめる（通信は1日1回。何日分かあるときは、閉じるたびに次の日の分を出す）。"""
+    if not profile or profile != st.session_state.get("cm_profile") or st.session_state.get("cm_plan_complete_popup"):
+        return
+    key = "cm_plan_complete_notice_checked:" + profile + ":" + now_jst().date().isoformat()
+    if st.session_state.get(key):
+        return
+    if cm_claim_plan_complete_notice(profile) is False:
+        st.session_state[key] = True
+
+
+def cm_plan_complete_day_words(day):
+    """お祝いの日の言い方（読み上げ, 画面）。今日の分は None。"""
+    try:
+        target = date.fromisoformat(str(day))
+    except ValueError:
+        return None
+    today = now_jst().date()
+    if target >= today:
+        return None
+    if target == today - timedelta(days=1):
+        return "きのうは", '<ruby>昨日<rt>きのう</rt></ruby>は'
+    return (f"{target.month}月{target.day}日は",
+            f'{target.month}<ruby>月<rt>がつ</rt></ruby>{target.day}<ruby>日<rt>にち</rt></ruby>は')
 
 
 def cm_plan_complete_speech_html(text, rate):
@@ -679,6 +736,10 @@ def cm_show_plan_complete(profile):
         bonus = "1週間連続で、全部達成です。おめでとうございます。" if week else f"{streak}日連続で、全部達成です。おめでとうございます。"
         lead = (('1<ruby>週間<rt>しゅうかん</rt></ruby>' if week else f'{streak}<ruby>日<rt>にち</rt></ruby>')
                 + '<ruby>連続<rt>れんぞく</rt></ruby>で、')
+    past = cm_plan_complete_day_words(popup.get("day"))
+    if past:
+        bonus = past[0] + (bonus or "全部達成です。おめでとうございます。")
+        lead = past[1] + lead
 
     @st.dialog("きょうやること ぜんぶクリア！")
     def award():
@@ -5062,6 +5123,8 @@ def main() -> None:
     cm_show_login_bonus(st.session_state.get("cm_profile"))
     cm_check_review_effort(st.session_state.get("cm_profile"))
     cm_show_review_effort(st.session_state.get("cm_profile"))
+    cm_check_plan_complete_notice(st.session_state.get("cm_profile"))
+    cm_show_plan_complete(st.session_state.get("cm_profile"))
     render_navigation()
     st.html(CM_SUPPORT_SPEECH, unsafe_allow_javascript=True)
     cm_install_cloud_tts()
