@@ -84,10 +84,11 @@ CM_SCHOOL_SUBJECTS = {
     'science': ('理科', ()),
     'social': ('社会', ('geography',)),
     'english': ('英語', ('english',)),
+    'moral': ('道徳', ()),  # 配分だけ。単元はまだ「きょうやること」に出さない。
 }
 CM_SOURCE_SUBJECT = {source: subject for subject, (_, sources) in CM_SCHOOL_SUBJECTS.items()
                      for source in sources}
-CM_DEFAULT_BALANCE = dict.fromkeys(CM_SCHOOL_SUBJECTS, 20)
+CM_DEFAULT_BALANCE = {**dict.fromkeys(CM_SCHOOL_SUBJECTS, 20), 'moral': 0}
 CM_SUBJECT_BALANCE_TABLE = '/rest/v1/chokomana_subject_balance'
 
 APP_DEFINITIONS = (
@@ -6238,6 +6239,11 @@ def cm_validate_subject_balance(values):
     return balance
 
 
+def cm_plan_context_balance(balance):
+    """道徳が0％のときは、道徳を足す前と同じ形にする（その日のリストを作り直さないため）。"""
+    return {subject: value for subject, value in balance.items() if subject != 'moral' or value}
+
+
 def cm_cache_plan_balance(rows, profile, *, available=True, can_exclude=True):
     if not isinstance(rows, list) or (rows and rows[0].get('profile_id') != profile):
         raise RuntimeError('invalid subject balance response')
@@ -9326,7 +9332,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     focus = cm_focused_menus(graduation_states) - later
     required = cm_required_menus(graduation_states) - later
     selection_context = {
-        'planner_version': CM_PLANNER_VERSION, 'balance': balance, 'ready': sorted(ready),
+        'planner_version': CM_PLANNER_VERSION, 'balance': cm_plan_context_balance(balance), 'ready': sorted(ready),
         'age': age, 'minutes_per_year': minutes_per_age, 'graduation': cm_graduation_fingerprint(graduation_states),
         'excluded_sources': sorted(excluded_sources)}
     if geometry_locked or geography_locked:
@@ -9793,7 +9799,7 @@ def cm_plan_display_fallback(profile, day, age, balance, excluded, ready_sources
     payload = row['payload']
     context = payload.get('selection_context') or {}
     if (context.get('age') != age or context.get('minutes_per_year', CM_DEFAULT_MINUTES_PER_AGE) != minutes
-            or context.get('balance') != balance
+            or context.get('balance') != cm_plan_context_balance(balance)
             or set(context.get('excluded_sources', [])) != excluded
             or set(context.get('ready', [])) != (ready_sources & CM_SOURCE_SUBJECT.keys())):
         return None
