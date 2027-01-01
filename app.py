@@ -4589,11 +4589,16 @@ def render_stamp_book(rows: list[dict], target_day: date, truncated: bool, *, sp
                     unsafe_allow_html=True)
         return
     neba = sum(1 for r in rows if r.get("neba_medal") is True)
-    counts = {grade: sum(1 for r in rows if normalize_grade(r.get("grade")) == grade and r.get("neba_medal") is not True)
+    # ケロリンメダルは金と分けて数える（2027-01-01 以降の分。それより前は金として数え済み）。賭けには使えるが、電車ルーレットには使えない。
+    def is_kerorin(r):
+        return (r.get("special_medal_key") == "kerorin" and r.get("neba_medal") is not True and normalize_grade(r.get("grade")) == "gold"
+                and str(r.get("study_date") or "") >= "2027-01-01")
+    kerorin = sum(1 for r in rows if is_kerorin(r))
+    counts = {grade: sum(1 for r in rows if normalize_grade(r.get("grade")) == grade and r.get("neba_medal") is not True and not is_kerorin(r))
               for grade in GRADE_NAMES}
-    totals = (("合計", len(rows)), *((("ねばり金", neba),) if neba else ()), ("金", counts["gold"]), ("銀", counts["silver"]),
+    totals = (("合計", len(rows)), *((("ねばり金", neba),) if neba else ()), *((("ケロリン", kerorin),) if kerorin else ()), ("金", counts["gold"]), ("銀", counts["silver"]),
               ("銅", counts["bronze"]), ("白", counts["white"]))
-    summary = '<div class="cm-stamp-totals"' + (' style="grid-template-columns:repeat(6,minmax(0,1fr))"' if neba else '') + '>' + "".join(
+    summary = '<div class="cm-stamp-totals"' + (f' style="grid-template-columns:repeat({len(totals)},minmax(0,1fr))"' if len(totals) > 5 else '') + '>' + "".join(
         f'<div class="cm-total"><span>{label}</span><strong>{value}</strong></div>'
         for label, value in totals) + '</div>'
     st.markdown(summary, unsafe_allow_html=True)
@@ -7561,7 +7566,7 @@ def cm_plan_launch_links(items, apps, *, bets=None, stakes=None):
 #   賭けは、起動チケット（bet_gold）が使われた時点で始まる（ボタンを開いただけ・アプリが開かなかったときは賭けにならない）。
 # ・途中でやめた記録（abandoned）があれば報酬なし。画面を閉じただけのときは、その日のうちに最後までやれば間に合う。
 # ・銀メダルも賭けられる（2027-01-01）。銀を1枚賭けると、その回のメダルが何色でも2枚になる（金なら得、銀ならトントン、銅・白は損）。
-#   ケロリンメダルは、どのメダルでも3枚（保存先がケロリンの残高を返すようになると、選べるようになる）。
+#   ケロリンメダルは金と別に数え、賭けるとどのメダルでも3枚になる。電車ルーレットには使えない（2027-01-01）。
 CM_BET_STAKES = ('kerorin', 'gold', 'silver')  # 確認の画面に並べる順
 CM_BET_TICKET_FLAG = {'gold': 'bet_gold', 'silver': 'bet_silver', 'kerorin': 'bet_kerorin'}
 CM_BET_STAKE_NAMES = {'gold': ('🥇', '<ruby>金<rt>きん</rt></ruby>メダル', '金メダル'), 'silver': ('🥈', '<ruby>銀<rt>ぎん</rt></ruby>メダル', '銀メダル'),
