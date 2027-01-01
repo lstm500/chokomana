@@ -3878,10 +3878,12 @@ def render_train_roulette(profile):
 # ・路線の一覧には「持っている○本 → 😊（マップを開いてからその路線でたまったニコリン）」を出し、本数が多いほど多くもらえることが見て分かるようにする。
 # ・故障した電車（電車ルーレットの画面で金メダルで修理するまで）は走らない。一覧には「走っている○本」と「故障○本」を分けて出す。
 # ・持っている電車は全部が自動で走る。地図に出すのは路線ごとに代表の1編成だけで、走っている本数（同じ車両の2枚目以降も数える）を数字で添える。
-# ・ニコリンマークは「電車が走った時間」で数える（2027-01-01 変更）：電車1両が30日走ると約1枚（100両なら1か月で約100枚）。
+# ・ニコリンマークは「電車が走った時間」で数える（2027-01-01 変更）。銅・銀・金の3つで、銅100枚＝銀1枚、銀100枚＝金1枚に自動でランクアップする。
+#   電車が走ってもらえるのは銅（1両が288秒で1枚）。まれに銀がそのまま出る（1両が3日で1枚）。金はランクアップでだけ増える。
+#   目安は、100両が1か月走って金 約100枚（1両が1か月で、銅9,000枚＋銀10枚＝金1枚ぶん）。割合は画面の BRONZE_SEC・SILVER_SEC。
 #   マップを開いていない間も走っている扱いで、故障している間は数えない。数えるのは保存先（cm_train_fleet_v1 の work_seconds。overview の fleet に入って届く）。
 #   画面は、受け取った時間に「走っている本数 × たった時間」を足して表示するだけで、保存はしない（通信は開くときの1回）。
-#   「運んだ人」は、100万人でニコリン1枚の割合。駅に着いたときの「+○人」も同じ割合で出す。
+#   「運んだ人」は、1両が1か月で100万人の割合。駅に着いたときの「+○人」も同じ割合で出す。
 #   マップを開いている間だけ数えていた最初の方式（cm_train_map_sessions / cm_train_map_v1）は使っていない。
 # ・路線と駅の位置は画面（CM_TRAIN_MAP_FRONTEND）の LINES と ST。路線のキーは電車ルーレットの路線（車両キーの「/」の前）と同じ。
 CM_TRAIN_MAP_FRONTEND = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
@@ -3890,9 +3892,11 @@ ruby rt{font-size:.5em}
 .score{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 8px}
 .score div{border:1px solid #e0e7ee;border-radius:12px;background:#fff;padding:6px 4px;text-align:center;font-size:12px;line-height:1.7}
 .score strong{display:block;font-size:19px;line-height:1.3}
-.score .niko{background:#fff6d6;border-color:#e6c65a}
+.score.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.score .niko.gold{background:#fff3c4;border-color:#d8a93a}.score .niko.silver{background:#eef1f4;border-color:#aab4bd}.score .niko.bronze{background:#f7e3d3;border-color:#c98a5b}
+.score .niko strong::before{content:'😊 ';font-size:15px}
 .score small{display:block;font-size:11px;line-height:1.6;color:#68778a}
-.bar{display:block;height:6px;margin:3px 6px 1px;border-radius:3px;background:#f0dfa0;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#e0a100}
+.lucky{margin:0 0 8px;padding:6px;border:1px solid #aab4bd;border-radius:12px;background:#eef1f4;text-align:center;font-size:15px;font-weight:800;color:#3d4a57}
 .views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 6px}
 .views button{min-height:44px;border:1px solid #b9c4bf;border-radius:11px;background:#fff;color:#33504a;font-size:15px;font-weight:700}
 .views button[aria-pressed=true]{background:#33504a;border-color:#33504a;color:#fff}
@@ -3917,7 +3921,12 @@ ruby rt{font-size:.5em}
 .note{margin:8px 2px 0;font-size:12.5px;line-height:1.9;color:#68778a}
 </style></head><body>
 <div class="score">
- <div class="niko">😊 ニコリン<strong id="niko">0</strong><span class="bar"><i id="next"></i></span><small id="nexttext"></small></div>
+ <div class="niko gold"><ruby>金<rt>きん</rt></ruby>ニコリン<strong id="n-gold">0</strong></div>
+ <div class="niko silver"><ruby>銀<rt>ぎん</rt></ruby>ニコリン<strong id="n-silver">0</strong></div>
+ <div class="niko bronze"><ruby>銅<rt>どう</rt></ruby>ニコリン<strong id="n-bronze">0</strong></div>
+</div>
+<p class="lucky" id="lucky" hidden>✨ <ruby>銀<rt>ぎん</rt></ruby>ニコリンが <ruby>出<rt>で</rt></ruby>た！</p>
+<div class="score two">
  <div><ruby>運<rt>はこ</rt></ruby>んだ<ruby>人<rt>ひと</rt></ruby><strong id="people">0</strong></div>
  <div><ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby><strong id="running">0</strong><small id="monthly"></small></div>
 </div>
@@ -3925,7 +3934,7 @@ ruby rt{font-size:.5em}
 <svg id="map" viewBox="440 100 470 520" role="img" aria-label="東京の路線図"></svg>
 <p class="rule"><ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>は、ぜんぶ <ruby>走<rt>はし</rt></ruby>っています。<b><ruby>本数<rt>ほんすう</rt></ruby>が <ruby>多<rt>おお</rt></ruby>い <ruby>路線<rt>ろせん</rt></ruby>ほど、😊ニコリンが たくさん もらえます。</b></p>
 <ul class="lines" id="lines"></ul>
-<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>は、マップを <ruby>閉<rt>と</rt></ruby>じている<ruby>間<rt>あいだ</rt></ruby>も <ruby>走<rt>はし</rt></ruby>っています。<ruby>電車<rt>でんしゃ</rt></ruby>1<ruby>本<rt>ぽん</rt></ruby>が 1か<ruby>月<rt>げつ</rt></ruby> <ruby>走<rt>はし</rt></ruby>ると、100<ruby>万人<rt>まんにん</rt></ruby>を <ruby>運<rt>はこ</rt></ruby>んで、ニコリンが <ruby>約<rt>やく</rt></ruby>1<ruby>枚<rt>まい</rt></ruby> もらえます。<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>は、なおすまで <ruby>増<rt>ふ</rt></ruby>えません。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。「×3」は、その<ruby>路線<rt>ろせん</rt></ruby>で <ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>が 3<ruby>本<rt>ぼん</rt></ruby> <ruby>走<rt>はし</rt></ruby>っている、という<ruby>意味<rt>いみ</rt></ruby>です。3<ruby>本<rt>ぼん</rt></ruby>なら、ニコリンも 3<ruby>倍<rt>ばい</rt></ruby>の <ruby>速<rt>はや</rt></ruby>さで <ruby>増<rt>ふ</rt></ruby>えます。</p>
+<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>は、マップを <ruby>閉<rt>と</rt></ruby>じている<ruby>間<rt>あいだ</rt></ruby>も <ruby>走<rt>はし</rt></ruby>っています。<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>ると、<ruby>銅<rt>どう</rt></ruby>ニコリンが もらえます。たまに <ruby>銀<rt>ぎん</rt></ruby>ニコリンが <ruby>出<rt>で</rt></ruby>ます。<ruby>銅<rt>どう</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>銀<rt>ぎん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>、<ruby>銀<rt>ぎん</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>金<rt>きん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>に ランクアップします。<ruby>電車<rt>でんしゃ</rt></ruby>1<ruby>本<rt>ぽん</rt></ruby>が 1か<ruby>月<rt>げつ</rt></ruby> <ruby>走<rt>はし</rt></ruby>ると、<ruby>金<rt>きん</rt></ruby>ニコリン <ruby>約<rt>やく</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>ぶんです。<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>は、なおすまで <ruby>増<rt>ふ</rt></ruby>えません。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。「×3」は、その<ruby>路線<rt>ろせん</rt></ruby>で <ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>が 3<ruby>本<rt>ぼん</rt></ruby> <ruby>走<rt>はし</rt></ruby>っている、という<ruby>意味<rt>いみ</rt></ruby>です。3<ruby>本<rt>ぼん</rt></ruby>なら、ニコリンも 3<ruby>倍<rt>ばい</rt></ruby>の <ruby>速<rt>はや</rt></ruby>さで <ruby>増<rt>ふ</rt></ruby>えます。</p>
 <script>
 'use strict';
 const ICONS=/*ICONS*/{}/*END*/;
@@ -3958,8 +3967,13 @@ const LINES=[
 ['metro_namboku','南北線','#00ada9',[0,0],0,['目黒','六本木','赤坂見附','飯田橋','後楽園','王子','赤羽']],
 ['metro_fukutoshin','副都心線','#bb641d',[6,0],0,['成増','池袋','新宿','渋谷']]];
 const MOTSU='<ruby>持<rt>も</rt></ruby>';
-const MONTH=2592000;  // 電車1本が この秒数（30日）走ると、ニコリン1枚
-const CROWD=1000000;  // ニコリン1枚ぶんの、運んだ人数
+// ニコリンマークは銅・銀・金の3つ。銅100枚で銀1枚、銀100枚で金1枚にランクアップする（自動）。
+// 電車が走ってもらえるのは銅。まれに銀がそのまま出る。金はランクアップでだけ増える。
+// 目安：電車100本が1か月走ると、金が約100枚（＝1本が1か月で、銅9,000枚＋銀10枚＝金1枚ぶん）。
+const MONTH=2592000;  // 30日の秒数
+const BRONZE_SEC=288;     // 電車1本が この秒数走るごとに、銅1枚（1か月で9,000枚）
+const SILVER_SEC=259200;  // 電車1本が この秒数（3日）走るごとに、銀1枚がそのまま出る（1か月で10枚）
+const CROWD=1000000;  // 電車1本が1か月に運ぶ人数
 const SPEED=46;       // 地図の上で1秒に進む長さ
 const DWELL=.55;      // 駅に止まる秒数
 const SVG='http://www.w3.org/2000/svg';
@@ -4008,13 +4022,13 @@ function build(){
   const chip=document.createElement('i');chip.style.background=n?color:'#cfd8d4';
   const label=document.createElement('span');label.textContent=name;
   const detail=document.createElement('em');
-  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.innerHTML='1か<ruby>月<rt>げつ</rt></ruby>に 😊 <ruby>約<rt>やく</rt></ruby>'+n+'<ruby>枚<rt>まい</rt></ruby>';const have=document.createElement('span');have.innerHTML='<ruby>走<rt>はし</rt></ruby>っている ';detail.append(have,count,got);if(out){const fix=document.createElement('span');fix.innerHTML='<br>🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby>';detail.append(fix)}}
+  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.innerHTML='1か<ruby>月<rt>げつ</rt></ruby>で <ruby>金<rt>きん</rt></ruby>😊 <ruby>約<rt>やく</rt></ruby>'+n+'<ruby>枚<rt>まい</rt></ruby>ぶん';const have=document.createElement('span');have.innerHTML='<ruby>走<rt>はし</rt></ruby>っている ';detail.append(have,count,got);if(out){const fix=document.createElement('span');fix.innerHTML='<br>🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby>';detail.append(fix)}}
   else if(out)detail.innerHTML='🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby>（<ruby>走<rt>はし</rt></ruby>れない）';
   else detail.innerHTML='まだ '+MOTSU+'っていない';
   li.append(chip,label,detail);list.append(li);
  }
  document.getElementById('running').textContent=(running+stopped)+'本';
- document.getElementById('monthly').innerHTML=running?'1か<ruby>月<rt>げつ</rt></ruby>に 😊 <ruby>約<rt>やく</rt></ruby>'+running+'<ruby>枚<rt>まい</rt></ruby>':'';
+ document.getElementById('monthly').innerHTML=running?'1か<ruby>月<rt>げつ</rt></ruby>で <ruby>金<rt>きん</rt></ruby>😊 <ruby>約<rt>やく</rt></ruby>'+running+'<ruby>枚<rt>まい</rt></ruby>ぶん':'';
  frame();
 }
 function arrive(train,station,x,y){
@@ -4057,12 +4071,17 @@ function place(){
   tr.g.setAttribute('transform','translate('+(a[0]+(b[0]-a[0])*t).toFixed(1)+','+(a[1]+(b[1]-a[1])*t).toFixed(1)+')');
  }
 }
+let drops=-1;
 function show(){
- const niko=worked()/MONTH;
- document.getElementById('niko').textContent=Math.floor(niko).toLocaleString('ja-JP')+'枚';
- document.getElementById('next').style.width=((niko%1)*100).toFixed(1)+'%';
- document.getElementById('nexttext').innerHTML='つぎの1<ruby>枚<rt>まい</rt></ruby>まで '+Math.floor((niko%1)*100)+'%';
- document.getElementById('people').textContent=Math.floor(niko*CROWD).toLocaleString('ja-JP')+'人';
+ const w=worked(),lucky=Math.floor(w/SILVER_SEC);
+ const total=Math.floor(w/BRONZE_SEC)+100*lucky;   // 銅に直した枚数
+ document.getElementById('n-gold').textContent=Math.floor(total/10000).toLocaleString('ja-JP')+'枚';
+ document.getElementById('n-silver').textContent=(Math.floor(total/100)%100)+'枚';
+ document.getElementById('n-bronze').textContent=(total%100)+'枚';
+ document.getElementById('people').textContent=Math.floor(w/MONTH*CROWD).toLocaleString('ja-JP')+'人';
+ // 見ている間に銀がそのまま出たら、しばらく知らせる
+ if(drops>=0&&lucky>drops){const note=document.getElementById('lucky');note.hidden=false;clearTimeout(show.timer);show.timer=setTimeout(()=>{note.hidden=true;resize()},6000);resize()}
+ drops=lucky;
 }
 let last=0,shown=0,looping=false;
 function tick(now){
