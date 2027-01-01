@@ -7510,36 +7510,47 @@ def cm_reconcile_plan(items, events, stamps, profile, day, generated_at):
     return result
 
 
-def cm_plan_launch_links(items, apps, *, bets=None):
-    """bets（課題ごとの賭けた回数）を渡すと、金メダルを賭けるほうの起動リンクを作る（チケットに bet_gold を付ける）。"""
+def cm_plan_launch_links(items, apps, *, bets=None, stakes=None):
+    """ふつうの起動リンク {課題: リンク} を作る。
+    bets（課題ごとの賭けた回数）と stakes（課題ごとの、賭けられるメダルの色）を渡すと、メダルを賭けるほうの起動リンク {課題: {色: リンク}} を作る。
+    賭けるメダルの色はチケットの bet_gold / bet_silver / bet_kerorin で渡す（作るのはまとめて1回の通信）。"""
     import secrets
     profile=st.session_state['cm_profile']; now=datetime.now(timezone.utc)
     app_map={a['id']:a for a in apps if a.get('ready')}
-    links={}; pending={}; payload=[]
+    links={}; pending=[]; payload=[]
+    flags=sorted({CM_BET_TICKET_FLAG[stake] for grades in (stakes or {}).values() for stake in grades}|{'bet_gold'}) if bets is not None else []
     for item in items:
         if item.get('mode_options') == ['review'] and item.get('done'):
             continue
-        revision=max(int(item.get('today_completed_count',0)),int(item.get('completed_count',0)))
-        if bets is not None:revision=(revision,bets.get(item['plan_item_id'],0))
         app=app_map.get(item['source_app'])
         if not app or not _valid_https_url(app['url']):continue
-        key=('cm_link_plan_' if bets is None else 'cm_link_bet_')+item['plan_item_id']; cached=st.session_state.get(key)
-        if cached and cached.get('profile')==profile and cached.get('url')==app['url'] and cached.get('completion_revision')==revision and cached['expiry']>now+timedelta(seconds=70):
-            links[item['plan_item_id']]=cached['link'];continue
-        code=secrets.token_urlsafe(32);expiry=now+timedelta(seconds=CM_TICKET_SECONDS)
-        cm_diag_record('launch','ticket_issued',trace_id=hashlib.sha256(code.encode()).hexdigest()[:16],menu_id=item['menu_id'],stage=item['source_app'])
-        modes=item.get('mode_options') or ['challenge']
-        mode='review' if modes == ['review'] else 'challenge' if 'challenge' in modes else 'learn'
-        payload.append({'ticket_hash':hashlib.sha256(code.encode()).hexdigest(),'profile_id':profile,
-            'source_app':item['source_app'],'expires_at':expiry.isoformat(), 'plan_item_id':item['plan_item_id'],
-            'menu_id':item['menu_id'],'content_version':item['content_version'],'launch_mode':mode,
-            **({} if bets is None else {'bet_gold':True})})
-        pending[item['plan_item_id']]={'key':key,'profile':profile,'url':app['url'],'expiry':expiry,'completion_revision':revision,'link':cm_launch_url(app['url'],code)}
+        for stake in ([None] if bets is None else (stakes or {}).get(item['plan_item_id'],[])):
+            revision=max(int(item.get('today_completed_count',0)),int(item.get('completed_count',0)))
+            if stake is not None:revision=(revision,bets.get(item['plan_item_id'],0))
+            key=('cm_link_plan_' if stake is None else 'cm_link_bet_'+stake+'_')+item['plan_item_id']; cached=st.session_state.get(key)
+            if cached and cached.get('profile')==profile and cached.get('url')==app['url'] and cached.get('completion_revision')==revision and cached['expiry']>now+timedelta(seconds=70):
+                link=cached['link']
+            else:
+                code=secrets.token_urlsafe(32);expiry=now+timedelta(seconds=CM_TICKET_SECONDS)
+                cm_diag_record('launch','ticket_issued',trace_id=hashlib.sha256(code.encode()).hexdigest()[:16],menu_id=item['menu_id'],stage=item['source_app'])
+                modes=item.get('mode_options') or ['challenge']
+                mode='review' if modes == ['review'] else 'challenge' if 'challenge' in modes else 'learn'
+                payload.append({'ticket_hash':hashlib.sha256(code.encode()).hexdigest(),'profile_id':profile,
+                    'source_app':item['source_app'],'expires_at':expiry.isoformat(), 'plan_item_id':item['plan_item_id'],
+                    'menu_id':item['menu_id'],'content_version':item['content_version'],'launch_mode':mode,
+                    **({} if stake is None else {flag:flag==CM_BET_TICKET_FLAG[stake] for flag in flags})})
+                link=None
+                pending.append((item['plan_item_id'],stake,{'key':key,'profile':profile,'url':app['url'],'expiry':expiry,'completion_revision':revision,'link':cm_launch_url(app['url'],code)}))
+            if link:
+                if stake is None:links[item['plan_item_id']]=link
+                else:links.setdefault(item['plan_item_id'],{})[stake]=link
     if payload:
         url,key=cm_service_config()
         cm_api_request(url,'POST','/rest/v1/chokomana_launch_tickets',key=key,payload=payload,prefer='return=minimal')
-        for ident,cache in pending.items():
-            st.session_state[cache['key']]=cache;links[ident]=cache['link']
+        for ident,stake,cache in pending:
+            st.session_state[cache['key']]=cache
+            if stake is None:links[ident]=cache['link']
+            else:links.setdefault(ident,{})[stake]=cache['link']
     return links
 
 
@@ -7549,17 +7560,29 @@ def cm_plan_launch_links(items, apps, *, bets=None):
 # ・賭けの記録・判定・残高は public.cm_medal_bets と cm_medal_bets_day_v1 にまとめ、通信は1回。学習アプリ側の変更はない。
 #   賭けは、起動チケット（bet_gold）が使われた時点で始まる（ボタンを開いただけ・アプリが開かなかったときは賭けにならない）。
 # ・途中でやめた記録（abandoned）があれば報酬なし。画面を閉じただけのときは、その日のうちに最後までやれば間に合う。
+# ・銀メダルも賭けられる（2027-01-01）。銀を1枚賭けると、その回のメダルが何色でも2枚になる（金なら得、銀ならトントン、銅・白は損）。
+#   ケロリンメダルは、どのメダルでも3枚（保存先がケロリンの残高を返すようになると、選べるようになる）。
+CM_BET_STAKES = ('kerorin', 'gold', 'silver')  # 確認の画面に並べる順
+CM_BET_TICKET_FLAG = {'gold': 'bet_gold', 'silver': 'bet_silver', 'kerorin': 'bet_kerorin'}
+CM_BET_STAKE_NAMES = {'gold': ('🥇', '<ruby>金<rt>きん</rt></ruby>メダル', '金メダル'), 'silver': ('🥈', '<ruby>銀<rt>ぎん</rt></ruby>メダル', '銀メダル'),
+                      'kerorin': ('🐸', 'ケロリンメダル', 'ケロリンメダル')}
+CM_BET_STAKE_RULES = {
+    'gold': '<ruby>金<rt>きん</rt></ruby>メダルなら3<ruby>倍<rt>ばい</rt></ruby>、<ruby>銀<rt>ぎん</rt></ruby>メダルなら2<ruby>倍<rt>ばい</rt></ruby>。<ruby>銅<rt>どう</rt></ruby>・<ruby>白<rt>しろ</rt></ruby>は 1<ruby>枚<rt>まい</rt></ruby>のまま。',
+    'silver': 'もらえるメダルが、どの<ruby>色<rt>いろ</rt></ruby>でも 2<ruby>枚<rt>まい</rt></ruby>になる。',
+    'kerorin': 'もらえるメダルが、どの<ruby>色<rt>いろ</rt></ruby>でも 3<ruby>枚<rt>まい</rt></ruby>になる。',
+}
 def cm_medal_bets(profile, day, *, refresh=False):
     key = (profile, day.isoformat())
     cached = st.session_state.get('cm_medal_bets')
     if not refresh and cached and cached['key'] == key and time.time() - cached['at'] < 120:
         return cached['value']
-    value = {'gold': 0, 'items': {}, 'counts': {}}
+    value = {'gold': 0, 'silver': 0, 'kerorin': 0, 'items': {}, 'counts': {}}
     try:
         row = cm_account_request('POST', '/rpc/cm_medal_bets_day_v1', {'p_profile': profile, 'p_day': day.isoformat()})
         if not isinstance(row, dict) or not isinstance(row.get('bets'), list):
             raise RuntimeError('invalid medal bets')
-        value['gold'] = max(0, safe_int(row.get('gold')))
+        for stake in CM_BET_STAKES:
+            value[stake] = max(0, safe_int(row.get(stake)))
         for bet in row['bets']:
             ident = str(bet.get('plan_item_id') or '')
             value['items'][ident] = bet  # 古い順に届くので、最後に残るのがいちばん新しい賭け
@@ -7567,16 +7590,17 @@ def cm_medal_bets(profile, day, *, refresh=False):
     except (RuntimeError, ValueError, TypeError, AttributeError) as exc:
         cm_diag_record('operation', 'cm_medal_bets', status='error', error=exc)
         # 読めなかったときは賭けるボタンを出さない（ふつうの「はじめる」はそのまま使える）。
-        value = {**cached['value'], 'gold': 0} if cached and cached['key'] == key else value
+        value = {**cached['value'], 'gold': 0, 'silver': 0, 'kerorin': 0} if cached and cached['key'] == key else value
     st.session_state['cm_medal_bets'] = {'key': key, 'at': time.time(), 'value': value}
     return value
 
 
-def cm_can_bet(item, bets):
-    """賭けられる課題：まだ終わっていない・メダルがもらえる・いま賭けている途中ではない。"""
-    return (bets['gold'] > 0 and not item.get('done')
-            and (item.get('parent_review') or 'challenge' in (item.get('mode_options') or ()))
-            and (bets['items'].get(item['plan_item_id']) or {}).get('status') != 'open')
+def cm_bet_stakes(item, bets):
+    """その課題で賭けられるメダルの色（持っているものだけ）。賭けられる課題：まだ終わっていない・メダルがもらえる・いま賭けている途中ではない。"""
+    if (item.get('done') or not (item.get('parent_review') or 'challenge' in (item.get('mode_options') or ()))
+            or (bets['items'].get(item['plan_item_id']) or {}).get('status') == 'open'):
+        return []
+    return [stake for stake in CM_BET_STAKES if bets.get(stake, 0) > 0]
 
 
 CM_MEDAL_BET_CSS = """<style>
@@ -7596,38 +7620,50 @@ CM_MEDAL_BET_CSS = """<style>
 .stApp .cm-plan-item a.cm-plan-launch.cm-plan-bet-go,.stApp .cm-plan-item a.cm-plan-launch.cm-plan-bet-go:visited{background:#b57b00;border-color:#b57b00;color:#fff!important;-webkit-text-fill-color:#fff!important}
 .cm-plan-bet-state{margin:8px 0 0;font-size:12.5px;font-weight:800;line-height:1.9;color:#7a5600}
 .cm-plan-bet-state.lost{color:#6a737b;font-weight:600}
+.cm-plan-bet-choice{margin:12px 0 0;padding:10px 10px 12px;border:1px solid #ead9a6;border-radius:14px;background:#fff}
+.cm-plan-bet-choice p{margin:0 0 8px;font-size:15px;line-height:2}
+.cm-plan-bet-choice b{display:block;font-size:17px;color:#6b4a00}
 </style>"""
 
 
-def cm_medal_bet_html(item, bet, link, label):
-    """「はじめる」の下に出す：賭けるボタン（押すと、賭けるかどうかの確認が画面の中央に出る）と、いまの賭けの状態。"""
-    medal = '<ruby>金<rt>きん</rt></ruby>メダル'
+def cm_medal_bet_html(item, bet, links, label, bets):
+    """「はじめる」の下に出す：賭けるボタン（押すと、どのメダルを賭けるかの確認が画面の中央に出る）と、いまの賭けの状態。
+    links は {賭けるメダルの色: 起動リンク}。持っているメダルの色だけが並ぶ。"""
+    mai = '<ruby>枚<rt>まい</rt></ruby>'; kake = '<ruby>賭<rt>か</rt></ruby>け'
+    icon, medal, _plain = CM_BET_STAKE_NAMES.get((bet or {}).get('stake_grade'), CM_BET_STAKE_NAMES['gold'])
     state = ''
     status = (bet or {}).get('status')
     if status == 'open':
-        state = ('<div class="cm-plan-bet-state">🥇 ごほうびを <ruby>確認中<rt>かくにんちゅう</rt></ruby></div>' if item.get('done')
-                 else '<div class="cm-plan-bet-state">🥇 ' + medal + '1<ruby>枚<rt>まい</rt></ruby>を<ruby>賭<rt>か</rt></ruby>けて <ruby>挑戦中<rt>ちょうせんちゅう</rt></ruby></div>')
+        state = ('<div class="cm-plan-bet-state">' + icon + ' ごほうびを <ruby>確認中<rt>かくにんちゅう</rt></ruby></div>' if item.get('done')
+                 else '<div class="cm-plan-bet-state">' + icon + ' ' + medal + '1' + mai + 'を' + kake + 'て <ruby>挑戦中<rt>ちょうせんちゅう</rt></ruby></div>')
     elif status == 'won' and bet.get('bonus_grade') in GRADE_NAMES:
         extra = safe_int(bet.get('bonus_count'))
-        state = ('<div class="cm-plan-bet-state lost">' + html.escape(GRADE_NAMES[bet['bonus_grade']]) + 'メダルなので 1<ruby>枚<rt>まい</rt></ruby>のまま。<ruby>賭<rt>か</rt></ruby>けた' + medal + 'は なくなりました</div>'
+        state = ('<div class="cm-plan-bet-state lost">' + html.escape(GRADE_NAMES[bet['bonus_grade']]) + 'メダルなので 1' + mai + 'のまま。' + kake + 'た' + medal + 'は なくなりました</div>'
                  if extra < 1 else '<div class="cm-plan-bet-state">🎉 ごほうび' + str(extra + 1) + '<ruby>倍<rt>ばい</rt></ruby>！ ' + html.escape(GRADE_NAMES[bet['bonus_grade']])
-                 + 'メダルを もう' + str(extra) + '<ruby>枚<rt>まい</rt></ruby>ゲット</div>')
+                 + 'メダルを もう' + str(extra) + mai + 'ゲット'
+                 # 銀を賭けた回：銀ならトントン、銅・白は賭けた銀より価値が下がる（損）ことも伝える。
+                 + ('' if bet.get('stake_grade') != 'silver' or bet['bonus_grade'] == 'gold' else
+                    '<br>' + kake + 'た' + medal + 'と トントン' if bet['bonus_grade'] == 'silver' else '<br>でも、' + kake + 'た' + medal + 'は なくなりました') + '</div>')
     elif status == 'lost' and not item.get('done'):
-        state = '<div class="cm-plan-bet-state lost"><ruby>途中<rt>とちゅう</rt></ruby>でやめたので、<ruby>賭<rt>か</rt></ruby>けた' + medal + 'は なくなりました</div>'
+        state = '<div class="cm-plan-bet-state lost"><ruby>途中<rt>とちゅう</rt></ruby>でやめたので、' + kake + 'た' + medal + 'は なくなりました</div>'
     elif status == 'returned' and not item.get('done'):
-        state = '<div class="cm-plan-bet-state lost"><ruby>賭<rt>か</rt></ruby>けた' + medal + 'は <ruby>戻<rt>もど</rt></ruby>りました</div>'
-    if not link:
+        state = '<div class="cm-plan-bet-state lost">' + kake + 'た' + medal + 'は <ruby>戻<rt>もど</rt></ruby>りました</div>'
+    stakes = [stake for stake in CM_BET_STAKES if (links or {}).get(stake)]
+    if not stakes:
         return state
-    return (state + '<details class="cm-plan-bet"><summary><span>🥇 1<ruby>枚<rt>まい</rt></ruby><ruby>賭<rt>か</rt></ruby>けて はじめる</span>'
-            '<small>ごほうび <ruby>金<rt>きん</rt></ruby>3<ruby>倍<rt>ばい</rt></ruby>・<ruby>銀<rt>ぎん</rt></ruby>2<ruby>倍<rt>ばい</rt></ruby></small></summary>'
-            '<div class="cm-plan-bet-body"><div class="cm-plan-bet-box" role="dialog" aria-label="金メダルを賭ける確認">'
-            '<strong>' + medal + 'を<ruby>賭<rt>か</rt></ruby>けますか？</strong>'
-            '<div class="cm-plan-bet-rule"><ruby>代<rt>か</rt></ruby>わりに<ruby>報酬<rt>ほうしゅう</rt></ruby>が<br>' + medal + 'なら3<ruby>倍<rt>ばい</rt></ruby>、<br><ruby>銀<rt>ぎん</rt></ruby>メダルなら2<ruby>倍<rt>ばい</rt></ruby>になります。'
-            '<small><ruby>銅<rt>どう</rt></ruby>・<ruby>白<rt>しろ</rt></ruby>メダルは 1<ruby>枚<rt>まい</rt></ruby>のままです。<br><ruby>賭<rt>か</rt></ruby>けた' + medal + 'は <ruby>戻<rt>もど</rt></ruby>りません。<br>'
+    choices = ''.join(
+        '<div class="cm-plan-bet-choice"><p><b>' + CM_BET_STAKE_NAMES[stake][0] + ' ' + CM_BET_STAKE_NAMES[stake][1] + '（あと' + str(bets.get(stake, 0)) + mai + '）</b>' + CM_BET_STAKE_RULES[stake] + '</p>'
+        '<a class="cm-plan-launch cm-plan-bet-go" data-menu="' + html.escape(item['menu_id'], quote=True) + '" data-source="' + html.escape(item['source_app'], quote=True)
+        + '" aria-label="' + label + 'を' + CM_BET_STAKE_NAMES[stake][2] + '1枚を賭けてはじめる" href="' + html.escape(links[stake], quote=True)
+        + '" target="_blank" rel="noopener noreferrer"><span>' + CM_BET_STAKE_NAMES[stake][0] + ' 1' + mai + kake + 'て はじめる <span aria-hidden="true">↗</span></span></a></div>'
+        for stake in stakes)
+    return (state + '<details class="cm-plan-bet"><summary><span>メダルを' + kake + 'て はじめる</span>'
+            '<small>' + ' '.join(CM_BET_STAKE_NAMES[stake][0] + str(bets.get(stake, 0)) + mai for stake in stakes) + '</small></summary>'
+            '<div class="cm-plan-bet-body"><div class="cm-plan-bet-box" role="dialog" aria-label="メダルを賭ける確認">'
+            '<strong>メダルを' + kake + 'ますか？</strong>'
+            '<div class="cm-plan-bet-rule"><small>' + kake + 'たメダルは <ruby>戻<rt>もど</rt></ruby>りません。<br>'
             '<ruby>途中<rt>とちゅう</rt></ruby>でやめると、<ruby>報酬<rt>ほうしゅう</rt></ruby>も もらえません。</small></div>'
-            '<a class="cm-plan-launch cm-plan-bet-go" data-menu="' + html.escape(item['menu_id'], quote=True) + '" data-source="' + html.escape(item['source_app'], quote=True)
-            + '" aria-label="' + label + 'を金メダル1枚を賭けてはじめる" href="' + html.escape(link, quote=True)
-            + '" target="_blank" rel="noopener noreferrer"><span>はい、<ruby>賭<rt>か</rt></ruby>けて はじめる <span aria-hidden="true">↗</span></span></a>'
+            + choices +
             '<div class="cm-plan-bet-no" role="button" tabindex="0">やめておく</div></div></div></details>')
 
 
@@ -9695,7 +9731,7 @@ def cm_plan_items_html(items, links=None, *, closed=False, bets=None, bet_links=
             cm_support_html(menu_support,item.get('menu_id'),item['source_app'],unread_only=True)+
             cm_support_html(question_support,item.get('plan_item_id'),item['source_app'],unread_only=True)+
             ''.join(cm_support_html(attempt_support,a,item['source_app'],unread_only=True) for a in item.get('completed_attempts',[]) if isinstance(a,str))+
-            '<div class="cm-plan-action">'+action+(cm_medal_bet_html(item,bets['items'].get(item['plan_item_id']),bet_links.get(item['plan_item_id']),label) if bets else '')+'</div>'+
+            '<div class="cm-plan-action">'+action+(cm_medal_bet_html(item,bets['items'].get(item['plan_item_id']),bet_links.get(item['plan_item_id']),label,bets) if bets else '')+'</div>'+
             '</li>')
         detail_parts.append('<div class="cm-plan-detail"><strong>'+str(n)+'. '+source+' · '+label+'</strong><p>'+reason+' · '+basis+'</p><p>開き方：'+steps+'</p></div>')
     return '<ol class="cm-plan-list">'+''.join(parts)+'</ol>'+('<details class="cm-plan-help cm-plan-all-details"><summary>課題の詳細・開き方</summary>'+''.join(detail_parts)+'</details>' if parts else '')
@@ -9718,7 +9754,7 @@ try {
  function onLaunch(event) {
   if (event.target?.closest?.('a.cm-subject, a.cm-plan-launch')) launched = true;
  }
- // 金メダルを賭ける確認：「やめておく」・まわりの暗い所・Esc で閉じる。はじめたときも閉じる。
+ // メダルを賭ける確認：「やめておく」・まわりの暗い所・Esc で閉じる。はじめたときも閉じる。
  function onBet(event) {
   const target = event.target, box = target?.closest?.('.cm-plan-bet');
   if (event.type === 'keydown') {
@@ -9982,18 +10018,19 @@ def render_daily_plan(apps, return_event=None):
             except (RuntimeError,ValueError):
                 links={}
                 cm_error('単元の起動リンクを作れませんでした。もう一度更新してください。')
-            # 金メダルを賭けるボタン。ここで失敗しても、ふつうの「はじめる」はそのまま使える。
+            # メダル（金・銀・ケロリン）を賭けるボタン。ここで失敗しても、ふつうの「はじめる」はそのまま使える。
             bets = cm_medal_bets(profile, day, refresh=bool(refresh or return_event))
             try:
-                bet_links = cm_plan_launch_links([item for item in visible_items if item['plan_item_id'] in links and cm_can_bet(item, bets)],
-                                                 apps, bets=bets['counts']) if links else {}
+                stakes = {item['plan_item_id']: cm_bet_stakes(item, bets) for item in visible_items if item['plan_item_id'] in links}
+                bet_links = cm_plan_launch_links([item for item in visible_items if stakes.get(item['plan_item_id'])],
+                                                 apps, bets=bets['counts'], stakes=stakes) if links else {}
             except (RuntimeError, ValueError) as exc:
                 cm_diag_record('operation', 'cm_medal_bet_links', status='error', error=exc)
                 bet_links = {}
             st.markdown(CM_MEDAL_BET_CSS + cm_plan_items_html(visible_items, {
                 key: cm_with_speech_speed(link) for key, link in links.items()
             }, closed=closed, bets=bets, bet_links={
-                key: cm_with_speech_speed(link) for key, link in bet_links.items()
+                key: {stake: cm_with_speech_speed(link) for stake, link in by_stake.items()} for key, by_stake in bet_links.items()
             }), unsafe_allow_html=True)
             if parent_item:
                 st.markdown(cm_parent_study_item_html(len(visible_items) + 1, parent_day), unsafe_allow_html=True)
