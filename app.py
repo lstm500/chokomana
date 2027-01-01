@@ -3328,6 +3328,9 @@ CM_TRAIN_STYLE = """<style>
   display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem
 }
 .st-key-cm_navigation [data-testid=stHorizontalBlock]{grid-template-columns:repeat(5,minmax(0,1fr))}
+.st-key-cm_train_views [data-testid=stHorizontalBlock]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem}
+.st-key-cm_train_views [data-testid=stColumn]{min-width:0;width:100%!important}
+.st-key-cm_train_views button{min-height:44px;padding:.25rem .4rem}
 .st-key-cm_navigation [data-testid=stColumn],.st-key-cm_train_buttons [data-testid=stColumn]{
   min-width:0;width:100%!important
 }
@@ -3806,6 +3809,305 @@ def render_train_roulette(profile):
     cm_confirm_last_gold(profile)
     st.subheader("電車コレクション")
     cm_train_collection(collection, pending_prizes, recent_new=recent_new)
+
+
+# ── 電車マップ（2027-01-01、試作） ─────────────────────────────────────
+# 電車ルーレットの横の「マップ」。東京の簡略路線図に、電車ルーレットで獲得した電車を走らせる。
+# ・持っている電車は全部が自動で走る。地図に出すのは路線ごとに代表の1編成だけで、走っている本数（同じ車両の2枚目以降も数える）を数字で添える。
+# ・駅に着くたびに人が乗り、「運んだ人数 × 乗った駅の数」がたまる。5000たまるごとにニコリンマーク1枚（画面の NIKO）。
+#   乗る人数は、走っている本数に比例。大きい駅は多く、走っている路線が2つ以上通る駅（のりかえ駅）は1.5倍。
+# ・走るのは、マップを開いて画面に出している間だけ（閉じている間は増えない）。走っている位置は保存しない。
+# ・記録は public.cm_train_map_sessions に、マップを開いた1回ごとの合計として保存する（cm_train_map_v1。約30秒ごとと、画面を離れるとき）。
+# ・路線と駅の位置は画面（CM_TRAIN_MAP_FRONTEND）の LINES と ST。路線のキーは電車ルーレットの路線（車両キーの「/」の前）と同じ。
+CM_TRAIN_MAP_FRONTEND = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+html,body{margin:0;padding:0;background:transparent;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans JP',sans-serif;color:#24344e}
+ruby rt{font-size:.5em}
+.score{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 8px}
+.score div{border:1px solid #e0e7ee;border-radius:12px;background:#fff;padding:6px 4px;text-align:center;font-size:12px;line-height:1.7}
+.score strong{display:block;font-size:19px;line-height:1.3}
+.score .niko{background:#fff6d6;border-color:#e6c65a}
+.views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 6px}
+.views button{min-height:44px;border:1px solid #b9c4bf;border-radius:11px;background:#fff;color:#33504a;font-size:15px;font-weight:700}
+.views button[aria-pressed=true]{background:#33504a;border-color:#33504a;color:#fff}
+#map{display:block;width:100%;height:auto;border:1px solid #e0e7ee;border-radius:14px;background:#f3f8f5;touch-action:manipulation}
+.st-dot{fill:#fff;stroke:#5c6b7a;stroke-width:1.6}
+.st-name.minor{font-size:11.5px;font-weight:600}
+.st-name{font-size:13px;font-weight:700;fill:#24344e;paint-order:stroke;stroke:#f3f8f5;stroke-width:3.5px;stroke-linejoin:round}
+.area{font-size:15px;font-weight:700;fill:#9fb3ab}
+.wide .st-name.minor{display:none}.wide .st-name{font-size:21px}.wide .area{font-size:24px}
+.train circle{stroke:#fff;stroke-width:2.5}
+.train text{font-size:12px;font-weight:800;fill:#fff;paint-order:stroke;stroke:#1d2b2a;stroke-width:3px;stroke-linejoin:round}
+.wide .train text{font-size:19px}
+.pop{font-size:13px;font-weight:800;fill:#c8192c;paint-order:stroke;stroke:#fff;stroke-width:3px}
+.wide .pop{font-size:20px}
+.lines{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0 0;padding:0;list-style:none}
+.lines li{display:flex;align-items:center;gap:6px;border:1px solid #e0e7ee;border-radius:10px;background:#fff;padding:5px 7px;font-size:13px;line-height:1.5;min-width:0}
+.lines li.none{opacity:.5}
+.lines i{flex:0 0 12px;height:12px;border-radius:50%}
+.lines span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lines b{flex:0 0 auto}
+.note{margin:8px 2px 0;font-size:12.5px;line-height:1.9;color:#68778a}
+</style></head><body>
+<div class="score">
+ <div class="niko">😊 ニコリン<strong id="niko">0</strong></div>
+ <div><ruby>運<rt>はこ</rt></ruby>んだ<ruby>人<rt>ひと</rt></ruby><strong id="people">0</strong></div>
+ <div><ruby>走<rt>はし</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby><strong id="running">0</strong></div>
+</div>
+<div class="views"><button type="button" id="v-center" aria-pressed="true"><ruby>都心<rt>としん</rt></ruby></button><button type="button" id="v-wide" aria-pressed="false"><ruby>東京都<rt>とうきょうと</rt></ruby>ぜんぶ</button></div>
+<svg id="map" viewBox="440 100 470 520" role="img" aria-label="東京の路線図"></svg>
+<ul class="lines" id="lines"></ul>
+<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>駅<rt>えき</rt></ruby>に <ruby>着<rt>つ</rt></ruby>くと <ruby>人<rt>ひと</rt></ruby>が <ruby>乗<rt>の</rt></ruby>ります。たくさんの<ruby>人<rt>ひと</rt></ruby>を <ruby>遠<rt>とお</rt></ruby>くまで <ruby>運<rt>はこ</rt></ruby>ぶほど、ニコリンが <ruby>増<rt>ふ</rt></ruby>えます。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。<ruby>数字<rt>すうじ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>っている<ruby>本数<rt>ほんすう</rt></ruby>です。</p>
+<script>
+'use strict';
+const ICONS=/*ICONS*/{}/*END*/;
+// 駅の位置（簡略図。実際の地図とは少しちがう）。[x, y, 大きい駅か]
+const ST={'高尾':[40,330,1],'八王子':[95,330,1],'立川':[175,330,1],'国分寺':[235,330],'三鷹':[320,330],'吉祥寺':[365,330,1],'荻窪':[420,330],'中野':[480,330],'新宿':[540,330,1],'四ツ谷':[610,340],'飯田橋':[660,295],'御茶ノ水':[700,300],'神田':[728,318],'東京':[735,345,1],
+'池袋':[560,220,1],'高田馬場':[543,272],'渋谷':[550,410,1],'恵比寿':[562,440],'目黒':[580,465],'大崎':[615,490],'品川':[680,490,1],'浜松町':[722,430],'新橋':[728,395],'有楽町':[731,370],'秋葉原':[740,295],'上野':[745,250,1],'日暮里':[728,218],'西日暮里':[712,205],'田端':[692,195],'巣鴨':[630,195],
+'赤羽':[640,125,1],'王子':[660,160],'蒲田':[670,585,1],'大井町':[665,535],'西大井':[625,545],'小岩':[915,280,1],'錦糸町':[820,300],
+'練馬':[450,205],'石神井公園':[380,195],'ひばりヶ丘':[305,175],'清瀬':[255,155,1],'上石神井':[395,265],'田無':[315,255],'小平':[250,265],'東村山':[200,230,1],
+'表参道':[585,400],'赤坂見附':[645,365],'銀座':[718,378],'日本橋':[758,345],'浅草':[795,245],'後楽園':[672,265],'霞ケ関':[688,380],'六本木':[630,410],'中目黒':[540,445],'北千住':[800,175,1],'綾瀬':[850,150],
+'大手町':[716,333],'東陽町':[825,375],'葛西':[895,395],'代々木上原':[495,385],'成増':[470,135],'豊洲':[790,440],'新木場':[850,460],'押上':[825,262],'相鉄へ':[600,610]};
+// 駅名を出す向き（l=左、b=下、n=出さない。書いていない駅は右上）。こみ合う所を読みやすくするため。
+const LABEL={'神田':'n','有楽町':'n','大手町':'n','日本橋':'n','西日暮里':'n','霞ケ関':'b','御茶ノ水':'b','飯田橋':'l','恵比寿':'n','中目黒':'l','代々木上原':'l','西大井':'l','渋谷':'l','新宿':'l','高田馬場':'l','池袋':'l','目黒':'l','大崎':'b','品川':'b','四ツ谷':'b','赤坂見附':'l','六本木':'b','表参道':'b','田端':'l','巣鴨':'l','東京':'r','蒲田':'l','赤羽':'l','成増':'l','中野':'b','荻窪':'b','三鷹':'b','国分寺':'b','吉祥寺':'b','立川':'b','八王子':'b','高尾':'b'};
+const BIG={'新宿':1,'池袋':1,'東京':1,'渋谷':1,'品川':1,'上野':1,'秋葉原':1,'新橋':1,'大手町':1,'銀座':1,'飯田橋':1,'立川':1,'北千住':1,'赤羽':1,'吉祥寺':1};
+// 路線：[キー, 名前, 色, ずらし(dx,dy), 環状か, 通る駅の列…]
+const LINES=[
+['yamanote','山手線','#8fc31f',[0,0],1,['東京','秋葉原','上野','日暮里','西日暮里','田端','巣鴨','池袋','高田馬場','新宿','渋谷','恵比寿','目黒','大崎','品川','浜松町','新橋','有楽町']],
+['chuo_rapid','中央線','#f15a22',[0,-5],0,['東京','神田','御茶ノ水','四ツ谷','新宿','中野','荻窪','吉祥寺','三鷹','国分寺','立川','八王子','高尾']],
+['chuo_sobu','中央・総武線','#e6b800',[0,5],0,['三鷹','吉祥寺','荻窪','中野','新宿','四ツ谷','飯田橋','御茶ノ水','秋葉原','錦糸町','小岩']],
+['keihin_tohoku','京浜東北線','#00a7e3',[7,0],0,['赤羽','王子','田端','西日暮里','日暮里','上野','秋葉原','東京','有楽町','新橋','浜松町','品川','大井町','蒲田']],
+['shonan_shinjuku','湘南新宿ライン','#e8731a',[-7,0],0,['赤羽','池袋','新宿','渋谷','恵比寿','大崎','西大井']],
+['sotetsu','相鉄線','#33398f',[-13,0],0,['新宿','渋谷','恵比寿','大崎','西大井','相鉄へ']],
+['seibu','西武線','#1d5fbf',[0,0],0,['池袋','練馬','石神井公園','ひばりヶ丘','清瀬'],['新宿','高田馬場','上石神井','田無','小平','東村山']],
+['metro_ginza','銀座線','#f39700',[0,0],0,['渋谷','表参道','赤坂見附','新橋','銀座','日本橋','神田','上野','浅草']],
+['metro_marunouchi','丸ノ内線','#e60012',[0,11],0,['荻窪','新宿','四ツ谷','赤坂見附','霞ケ関','銀座','東京','大手町','御茶ノ水','後楽園','池袋']],
+['metro_hibiya','日比谷線','#8f9ea8',[0,0],0,['中目黒','恵比寿','六本木','霞ケ関','銀座','秋葉原','上野','北千住']],
+['metro_tozai','東西線','#00a7db',[0,0],0,['中野','高田馬場','飯田橋','大手町','日本橋','東陽町','葛西']],
+['metro_chiyoda','千代田線','#009944',[0,0],0,['代々木上原','表参道','霞ケ関','大手町','西日暮里','北千住','綾瀬']],
+['metro_yurakucho','有楽町線','#c9b23c',[0,0],0,['成増','池袋','飯田橋','有楽町','豊洲','新木場']],
+['metro_hanzomon','半蔵門線','#9b7cb6',[0,0],0,['渋谷','表参道','赤坂見附','大手町','錦糸町','押上']],
+['metro_namboku','南北線','#00ada9',[0,0],0,['目黒','六本木','赤坂見附','飯田橋','後楽園','王子','赤羽']],
+['metro_fukutoshin','副都心線','#bb641d',[6,0],0,['成増','池袋','新宿','渋谷']]];
+const NIKO=5000;      // ニコリン1枚に必要な「人×駅」
+const SPEED=46;       // 地図の上で1秒に進む長さ
+const DWELL=.55;      // 駅に止まる秒数
+const SVG='http://www.w3.org/2000/svg';
+const el=(name,attrs,text)=>{const n=document.createElementNS(SVG,name);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!=null)n.textContent=text;return n};
+const map=document.getElementById('map');
+let owned={},base={people:0,points:0},session={people:0,points:0,seconds:0},started=false,trains=[],saveSeq=0,lastSaved=-1,sid='';
+function build(){
+ map.replaceChildren();
+ map.append(el('text',{x:150,y:430,class:'area'},'多摩'),el('text',{x:800,y:560,class:'area'},'東京湾'));
+ const track=el('g',{}),stations=el('g',{}),names=el('g',{}),layer=el('g',{});
+ trains=[];
+ const active={};
+ for(const [key,name,color,off,loop,...paths] of LINES){
+  const n=owned[key]||0;
+  for(const path of paths){
+   const pts=path.map(s=>[ST[s][0]+off[0],ST[s][1]+off[1],s]);
+   if(loop)pts.push(pts[0]);
+   track.append(el('polyline',{points:pts.map(p=>p[0]+','+p[1]).join(' '),fill:'none',stroke:n?color:'#cfd8d4','stroke-width':n?5:3,'stroke-linecap':'round','stroke-linejoin':'round',opacity:n?.95:.7}));
+   if(!n)continue;
+   for(const s of path)active[s]=(active[s]||0)+1;
+   const seg=[];let total=0;
+   for(let i=1;i<pts.length;i++){const d=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);seg.push(d);total+=d}
+   const g=el('g',{class:'train'});
+   if(ICONS[key]){const id='clip-'+key+'-'+trains.length;const cp=el('clipPath',{id});cp.append(el('circle',{r:12}));g.append(cp,el('circle',{r:13.5,fill:color}),el('image',{href:ICONS[key],x:-12,y:-12,width:24,height:24,'clip-path':'url(#'+id+')'}))}
+   else g.append(el('circle',{r:12,fill:color}));
+   g.append(el('text',{x:0,y:-17,'text-anchor':'middle'},'×'+n));
+   layer.append(g);
+   trains.push({key,n,pts,seg,loop,g,i:Math.floor(Math.random()*(pts.length-1)),t:Math.random(),dir:1,wait:0,stops:path.length});
+  }
+ }
+ for(const s in ST){
+  if(s==='相鉄へ'){names.append(el('text',{x:ST[s][0]-6,y:ST[s][1]+4,'text-anchor':'end',class:'st-name minor'},'横浜・相鉄へ'));continue}
+  stations.append(el('circle',{cx:ST[s][0],cy:ST[s][1],r:BIG[s]?5.5:3.6,class:'st-dot'}));
+  const at=LABEL[s]||'r';if(at==='n')continue;
+  names.append(el('text',{x:ST[s][0]+(at==='l'?-8:at==='b'?0:8),y:ST[s][1]+(at==='b'?17:-7),'text-anchor':at==='l'?'end':at==='b'?'middle':'start',class:'st-name'+(ST[s][2]?'':' minor')},s));
+ }
+ map.append(track,stations,names,layer,el('g',{id:'pops'}));
+ build.active=active;
+ const list=document.getElementById('lines');list.replaceChildren();let running=0;
+ for(const [key,name,color] of LINES){
+  const n=owned[key]||0;running+=n;
+  const li=document.createElement('li');if(!n)li.className='none';
+  const chip=document.createElement('i');chip.style.background=n?color:'#cfd8d4';
+  const label=document.createElement('span');label.textContent=name;
+  const count=document.createElement('b');count.textContent=n?n+'本':'－';
+  li.append(chip,label,count);list.append(li);
+ }
+ document.getElementById('running').textContent=running+'本';
+ frame();
+}
+function arrive(train,station,x,y){
+ if(station==='相鉄へ')return;
+ const size=BIG[station]?30:12;
+ const bonus=(build.active[station]||0)>=2?1.5:1;            // のりかえ駅：走っている路線が2つ以上
+ const people=Math.round(size*train.n*bonus*(.8+Math.random()*.4));
+ const ride=1+Math.floor(Math.random()*Math.min(4,train.stops-1)); // 乗る駅の数
+ session.people+=people;session.points+=people*ride;
+ const pops=document.getElementById('pops');
+ if(pops.childElementCount<14){
+  const pop=el('text',{x,y:y-26,'text-anchor':'middle',class:'pop'},'+'+people.toLocaleString('ja-JP')+'人');
+  pops.append(pop);const born=performance.now();
+  const rise=now=>{const k=(now-born)/900;if(k>=1){pop.remove();return}pop.setAttribute('y',y-26-k*16);pop.setAttribute('opacity',1-k);requestAnimationFrame(rise)};
+  requestAnimationFrame(rise);
+ }
+}
+function step(dt){
+ for(const tr of trains){
+  if(tr.wait>0){tr.wait-=dt;continue}
+  let move=SPEED*dt;
+  while(move>0){
+   const index=tr.dir>0?tr.i:tr.i-1,len=tr.seg[index];
+   const left=(tr.dir>0?1-tr.t:tr.t)*len;
+   if(move<left){tr.t+=tr.dir*move/len;move=0;break}
+   move-=left;
+   // 駅に着いた
+   tr.i+=tr.dir;tr.t=tr.dir>0?0:1;
+   if(tr.dir>0){if(tr.i>=tr.pts.length-1){if(tr.loop){tr.i=0;tr.t=0}else{tr.dir=-1;tr.t=1}}}
+   else{if(tr.i<=0){tr.dir=1;tr.i=0;tr.t=0}}
+   const at=tr.dir>0?tr.pts[tr.i]:tr.pts[tr.i];
+   arrive(tr,at[2],at[0],at[1]);tr.wait=DWELL;break;
+  }
+ }
+}
+function place(){
+ for(const tr of trains){
+  let a,b,t;
+  if(tr.dir>0){a=tr.pts[tr.i];b=tr.pts[Math.min(tr.i+1,tr.pts.length-1)];t=tr.t}
+  else{a=tr.pts[Math.max(tr.i-1,0)];b=tr.pts[tr.i];t=tr.t}
+  tr.g.setAttribute('transform','translate('+(a[0]+(b[0]-a[0])*t).toFixed(1)+','+(a[1]+(b[1]-a[1])*t).toFixed(1)+')');
+ }
+}
+function show(){
+ const points=base.points+session.points,people=base.people+session.people;
+ document.getElementById('niko').textContent=Math.floor(points/NIKO).toLocaleString('ja-JP')+'枚';
+ document.getElementById('people').textContent=people.toLocaleString('ja-JP')+'人';
+}
+let last=0,shown=0,looping=false;
+function tick(now){
+ looping=false;
+ if(document.visibilityState!=='visible'){last=0;return}
+ if(last){const dt=Math.min(.1,(now-last)/1000);step(dt);session.seconds+=dt}
+ last=now;place();
+ if(now-shown>250){shown=now;show()}
+ frame();
+}
+function frame(){if(!looping&&trains.length&&document.visibilityState==='visible'){looping=true;requestAnimationFrame(tick)}}
+// ── 保存（30秒ごとと、画面を離れるとき）。送るのは、この回に増えた分の合計。
+const send=(type,data)=>parent.postMessage({isStreamlitMessage:true,type,...data},'*');
+function save(){
+ if(!sid||session.points===lastSaved)return;
+ lastSaved=session.points;
+ send('streamlit:setComponentValue',{dataType:'json',value:{sid,seq:++saveSeq,people:Math.round(session.people),points:Math.round(session.points),seconds:Math.round(session.seconds)}});
+}
+setInterval(save,30000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')frame();else save()});
+addEventListener('pagehide',save);
+const resize=()=>send('streamlit:setFrameHeight',{height:document.documentElement.scrollHeight});
+function view(wide){
+ map.setAttribute('viewBox',wide?'0 90 960 540':'440 100 470 520');map.classList.toggle('wide',wide);
+ document.getElementById('v-wide').setAttribute('aria-pressed',wide);document.getElementById('v-center').setAttribute('aria-pressed',!wide);
+ setTimeout(resize,30);
+}
+document.getElementById('v-wide').onclick=()=>view(true);document.getElementById('v-center').onclick=()=>view(false);
+addEventListener('message',event=>{
+ if(event.source!==parent||event.data?.type!=='streamlit:render')return;
+ const args=event.data.args||{};
+ if(started&&args.sid===sid){resize();return}   // 保存のあとの再描画では、走っている電車をそのままにする
+ started=true;sid=String(args.sid||'');owned=args.owned||{};
+ base={people:Number(args.base?.people)||0,points:Number(args.base?.points)||0};
+ const resume=args.resume||{};
+ session={people:Number(resume.people)||0,points:Number(resume.points)||0,seconds:Number(resume.seconds)||0};lastSaved=session.points;
+ build();show();place();resize();
+});
+new ResizeObserver(resize).observe(document.body);
+send('streamlit:componentReady',{apiVersion:1});
+</script></body></html>
+'''
+
+
+@st.cache_resource(max_entries=1)
+def cm_train_map_frontend():
+    """路線ごとの代表車両の絵を入れた、マップの画面。"""
+    icons = {line: 'data:image/webp;base64,' + CM_TRAIN_SYMBOLS[train][2]
+             for line, train in CM_TRAIN_REPRESENTATIVES.items() if train in CM_TRAIN_SYMBOLS}
+    return CM_TRAIN_MAP_FRONTEND.replace('/*ICONS*/{}/*END*/', json.dumps(icons))
+
+
+@st.cache_resource(max_entries=1)
+def cm_train_map_component():
+    """マップ専用の双方向の部品（ほかの部品の入れ替わりで作り直されないよう、分けて持つ）。"""
+    frontend = cm_train_map_frontend()
+    folder = Path(tempfile.gettempdir()) / ('cm_train_map_' + hashlib.sha256(frontend.encode()).hexdigest()[:18])
+    folder.mkdir(exist_ok=True, parents=True)
+    (folder / 'index.html').write_text(frontend, encoding='utf-8')
+    return components.declare_component('cm_train_map', path=str(folder))
+
+
+def cm_train_map_owned(collection):
+    """路線ごとの、持っている電車の本数（同じ車両を2枚持っていれば2本）。"""
+    owned = {}
+    for train in CM_TRAIN_SYMBOLS:
+        count = safe_int((collection or {}).get(train))
+        if count > 0:
+            line = train.split('/', 1)[0]
+            owned[line] = owned.get(line, 0) + count
+    return owned
+
+
+def render_train_map(profile):
+    import secrets
+    st.markdown('<div class="cm-page-heading">電車マップ</div>', unsafe_allow_html=True)
+    state = st.session_state.get('cm_train_map')
+    if not state or state.get('profile') != profile:
+        try:
+            owned = cm_train_map_owned(cm_train_request('cm_train_overview_v3', profile).get('collection'))
+            totals = cm_train_request('cm_train_map_v1', profile)
+            state = {'profile': profile, 'sid': secrets.token_urlsafe(12), 'owned': owned, 'seq': 0,
+                     'base': {'people': safe_int(totals.get('people')), 'points': safe_int(totals.get('points'))},
+                     'resume': {'people': 0, 'points': 0, 'seconds': 0}}
+        except Exception as exc:
+            cm_diag_record('operation', 'cm_train_map_load', status='error', error=exc)
+            cm_error('マップを読み込めませんでした。')
+            if cm_button('もう一度読み込む', key='cm_train_map_retry', use_container_width=True):
+                st.rerun()
+            return
+        st.session_state['cm_train_map'] = state
+    if not state['owned']:
+        st.caption('電車ルーレットで 電車が あたると、ここで 走らせることが できます。')
+    event = cm_train_map_component()(
+        sid=state['sid'], owned=state['owned'], base=state['base'], resume=state['resume'],
+        key='cm_train_map_' + state['sid'], default=None)
+    if isinstance(event, dict) and event.get('sid') == state['sid'] and safe_int(event.get('seq')) > state['seq']:
+        state['seq'] = safe_int(event.get('seq'))
+        saved = {name: max(state['resume'][name], safe_int(event.get(name))) for name in ('people', 'points', 'seconds')}
+        try:
+            cm_train_request('cm_train_map_v1', profile, p_session=state['sid'], p_people=saved['people'], p_points=saved['points'],
+                             p_seconds=saved['seconds'], p_trains=sum(state['owned'].values()))
+            state['resume'] = saved
+        except Exception as exc:
+            # 保存に失敗しても、走らせるのは止めない。次の保存（約30秒後）で、その回の合計をまとめて送り直す。
+            cm_diag_record('operation', 'cm_train_map_save', status='error', error=exc)
+
+
+def render_train_page(profile):
+    """電車ルーレットのページ：上のボタンで「ルーレット」と「マップ」を切り替える。"""
+    view = st.session_state.get('cm_train_view', 'roulette')
+    with st.container(key='cm_train_views'):
+        cols = st.columns(2, gap='small')
+        for col, (name, label) in zip(cols, (('roulette', 'ルーレット'), ('map', 'マップ'))):
+            with col:
+                if cm_button(label, key='cm_train_view_' + name, use_container_width=True,
+                             type='primary' if view == name else 'secondary') and view != name:
+                    st.session_state['cm_train_view'] = name
+                    st.rerun()
+    if view == 'map':
+        render_train_map(profile)
+        return
+    st.session_state.pop('cm_train_map', None)  # つぎにマップを開くとき、増えた電車を読み直す
+    render_train_roulette(profile)
 
 
 def cm_mimamori_url() -> str:
@@ -5145,7 +5447,7 @@ def main() -> None:
         render_settings()
         return
     if st.session_state.cm_page == "roulette":
-        render_train_roulette(st.session_state["cm_profile"])
+        render_train_page(st.session_state["cm_profile"])
         return
     apps = []
     for spec in APP_DEFINITIONS:
