@@ -3414,6 +3414,9 @@ CM_TRAIN_STYLE = """<style>
 .cm-train-collection{
   display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;align-items:start
 }
+.cm-train-card-broken .cm-train-card-art{filter:grayscale(1);opacity:.55}
+.cm-train-broken-badge{display:block;margin-top:2px;padding:1px 6px;border-radius:8px;background:#fde3e3;color:#a11a1a;font-size:11.5px;font-weight:800;white-space:nowrap}
+.st-key-cm_train_repairs button{min-height:48px}
 .cm-train-card{display:grid;justify-items:center;gap:3px;width:100%;padding:8px;
   border:1px solid var(--cm-train-card-border,#aac5d5);border-radius:12px;
   background:var(--cm-train-card-background,#eef5f8);color:#17344f;
@@ -3641,11 +3644,16 @@ def cm_train_card_highlight(owned, *, before=False):
     return style
 
 
-def cm_train_collection(collection, pending_prizes=(), *, recent_new=None):
+def cm_train_collection(collection, pending_prizes=(), *, recent_new=None, broken=None, broken_first=False):
+    """broken は {車両: 故障している数}。broken_first のときは、故障している車両を先に並べる（その中の順番はいつもと同じ）。"""
     recent_new = recent_new or {}
+    broken = broken or {}
     cards = []
     already_owned = False
-    for train, (line, series, artwork) in CM_TRAIN_SYMBOLS.items():
+    symbols = list(CM_TRAIN_SYMBOLS.items())
+    if broken_first:
+        symbols.sort(key=lambda item: broken.get(item[0], 0) <= 0)
+    for train, (line, series, artwork) in symbols:
         owned = int(collection.get(train, 0))
         if owned <= 0:
             continue
@@ -3654,6 +3662,7 @@ def cm_train_collection(collection, pending_prizes=(), *, recent_new=None):
         state = " cm-train-card-new" if pending and owned == 1 else ""
         count = f"{owned}まい"
         highlight = cm_train_card_highlight(owned)
+        out_of_order = min(owned, safe_int(broken.get(train)))
         if pending and owned > 1:
             state = " cm-train-card-pending"
             highlight += cm_train_card_highlight(owned - 1, before=True)
@@ -3665,6 +3674,9 @@ def cm_train_collection(collection, pending_prizes=(), *, recent_new=None):
         if train in recent_new:
             expires = html.escape(recent_new[train][1], quote=True)
             badge = f'<span class="cm-train-new-badge" data-new-until="{expires}">NEW</span>'
+        if out_of_order:
+            state += " cm-train-card-broken"
+            badge += f'<span class="cm-train-broken-badge">🔧 <ruby>故障<rt>こしょう</rt></ruby> {out_of_order}まい</span>'
         styling = f' style="{highlight}"' if highlight else ""
         cards.append(
             f'<button type="button" class="cm-train-card{state}"{styling} aria-haspopup="dialog" '
@@ -3693,6 +3705,48 @@ def cm_train_queue(profile, grade, previous_id=None):
         st.session_state["cm_train_pending"] = {
             "profile": profile, "grade": grade, "id": str(uuid4()), "previous_id": previous_id,
         }
+
+
+def cm_train_queue_repair(profile, train):
+    """「なおす」ボタン：つぎの描画で修理する（同じ押下が2回届いても、修理は1回）。"""
+    from uuid import uuid4
+
+    if profile == st.session_state.get("cm_profile") and train in CM_TRAIN_SYMBOLS and not st.session_state.get("cm_train_repair"):
+        st.session_state["cm_train_repair"] = {"profile": profile, "train": train, "id": str(uuid4())}
+
+
+def cm_train_run_repair(profile):
+    """予約された修理を行い、画面に出す知らせを返す。"""
+    repair = st.session_state.pop("cm_train_repair", None)
+    if not repair or repair.get("profile") != profile:
+        return None
+    line, series, _ = CM_TRAIN_SYMBOLS[repair["train"]]
+    try:
+        result = cm_train_request("cm_train_repair_v1", profile, p_train=repair["train"], p_request_id=repair["id"])
+    except Exception as exc:
+        cm_diag_record("roulette_error", "train_repair", status="error", error=exc)
+        return ("error", "修理できませんでした。もう一度 ためしてください。")
+    status = result.get("status") if isinstance(result, dict) else None
+    if status == "ok":
+        return ("ok", f"🔧 {line} {series} を なおしました。金メダルを 1枚 つかいました。")
+    if status == "no_medal":
+        return ("error", "金メダルが ないので、なおせません。")
+    return ("info", "この電車は、いま 故障していません。")
+
+
+def cm_train_repairs(profile, collection, broken, gold):
+    """故障した電車の一覧と「なおす」ボタン（金メダル1枚で1両）。"""
+    rows = [(train, min(int(collection.get(train, 0)), safe_int(broken.get(train)))) for train in CM_TRAIN_SYMBOLS]
+    rows = [(train, count) for train, count in rows if count > 0]
+    if not rows:
+        return
+    st.subheader("🔧 故障した電車")
+    st.caption(f"故障した電車は、マップで 走れません。金メダル1枚で 1両 なおせます。（金メダル：{gold}枚）")
+    with st.container(key="cm_train_repairs"):
+        for train, count in rows:
+            line, series, _ = CM_TRAIN_SYMBOLS[train]
+            cm_button(f"🔧 {line} {series}（故障 {count}まい）を なおす · 金1枚", key="cm_train_repair_" + train,
+                      disabled=gold <= 0, use_container_width=True, on_click=cm_train_queue_repair, args=(profile, train))
 
 
 def cm_train_queue_gold(profile, count):
@@ -3761,6 +3815,7 @@ def render_train_roulette(profile):
                 st.rerun()
             return
 
+    repair_notice = cm_train_run_repair(profile)
     try:
         overview = spin["overview"] if spin else cm_train_request("cm_train_overview_v3", profile)
     except Exception as exc:
@@ -3807,13 +3862,21 @@ def render_train_roulette(profile):
                     # ねばり金は通常の金と同じ扱いで、金の枚数に入っている。
                     st.caption(f"1枚で{rounds}回 · {lines}" + (" · ねばり金も つかえます" if grade == "gold" else ""))
     cm_confirm_last_gold(profile)
+    # 故障と修理（2027-01-01）：電車は1両ずつ、使い始めて30〜365日のどこかで故障する。故障の数は overview の fleet に入って届く。
+    broken = {train: safe_int(info.get("broken")) for train, info in ((overview.get("fleet") or {}).get("trains") or {}).items()
+              if isinstance(info, dict) and safe_int(info.get("broken")) > 0}
+    if repair_notice:
+        {"ok": st.success, "error": st.error}.get(repair_notice[0], st.info)(repair_notice[1])
+    cm_train_repairs(profile, collection, broken, safe_int(balances.get("gold")))
     st.subheader("電車コレクション")
-    cm_train_collection(collection, pending_prizes, recent_new=recent_new)
+    order = st.radio("ならべかた", ["いつもの順", "故障した電車を先に"], horizontal=True, key="cm_train_collection_order")
+    cm_train_collection(collection, pending_prizes, recent_new=recent_new, broken=broken, broken_first=order == "故障した電車を先に")
 
 
 # ── 電車マップ（2027-01-01、試作） ─────────────────────────────────────
 # 電車ルーレットの横の「マップ」。東京の簡略路線図に、電車ルーレットで獲得した電車を走らせる。
 # ・路線の一覧には「持っている○本 → 😊（マップを開いてからその路線でたまったニコリン）」を出し、本数が多いほど多くもらえることが見て分かるようにする。
+# ・故障した電車（電車ルーレットの画面で金メダルで修理するまで）は走らない。一覧には「走っている○本」と「故障○本」を分けて出す。
 # ・持っている電車は全部が自動で走る。地図に出すのは路線ごとに代表の1編成だけで、走っている本数（同じ車両の2枚目以降も数える）を数字で添える。
 # ・駅に着くたびに人が乗り、「運んだ人数 × 乗った駅の数」がたまる。5000たまるごとにニコリンマーク1枚（画面の NIKO）。
 #   乗る人数は、走っている本数に比例。大きい駅は多く、走っている路線が2つ以上通る駅（のりかえ駅）は1.5倍。
@@ -3844,7 +3907,7 @@ ruby rt{font-size:.5em}
 .lines{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0 0;padding:0;list-style:none}
 .rule{margin:10px 2px 0;font-size:13.5px;line-height:2;color:#24344e}.rule b{color:#8a5a00}
 .lines li{display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:6px;align-items:center;border:1px solid #e0e7ee;border-radius:10px;background:#fff;padding:5px 7px;font-size:13px;line-height:1.5;min-width:0}
-.lines em{grid-column:2;font-style:normal;font-size:12.5px;color:#68778a;white-space:nowrap}.lines em b{font-size:15px;color:#24344e}.lines em u{text-decoration:none;font-weight:800;color:#8a5a00}
+.lines em{grid-column:2;font-style:normal;font-size:12.5px;color:#68778a}.lines em span+span,.lines em>span:only-child{color:#a11a1a;font-weight:700}.lines em b{font-size:15px;color:#24344e}.lines em u{text-decoration:none;font-weight:800;color:#8a5a00}
 .lines li.none{opacity:.5}
 .lines i{flex:0 0 12px;height:12px;border-radius:50%}
 .lines li>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -3899,6 +3962,7 @@ const SVG='http://www.w3.org/2000/svg';
 const el=(name,attrs,text)=>{const n=document.createElementNS(SVG,name);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!=null)n.textContent=text;return n};
 const map=document.getElementById('map');
 let earned={};   // 路線ごとの、マップを開いてからたまった「人×駅」
+let broken={};   // 路線ごとの、故障している本数（走らない）
 let owned={},base={people:0,points:0},session={people:0,points:0,seconds:0},started=false,trains=[],saveSeq=0,lastSaved=-1,sid='';
 function build(){
  map.replaceChildren();
@@ -3932,18 +3996,19 @@ function build(){
  }
  map.append(track,stations,names,layer,el('g',{id:'pops'}));
  build.active=active;
- const list=document.getElementById('lines');list.replaceChildren();let running=0;
+ const list=document.getElementById('lines');list.replaceChildren();let running=0,stopped=0;
  for(const [key,name,color] of LINES){
-  const n=owned[key]||0;running+=n;
+  const n=owned[key]||0,out=broken[key]||0;running+=n;stopped+=out;
   const li=document.createElement('li');if(!n)li.className='none';
   const chip=document.createElement('i');chip.style.background=n?color:'#cfd8d4';
   const label=document.createElement('span');label.textContent=name;
   const detail=document.createElement('em');
-  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.id='got-'+key;got.textContent='😊 0.0';const have=document.createElement('span');have.innerHTML=MOTSU+'っている ';detail.append(have,count,' → ',got)}
+  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.id='got-'+key;got.textContent='😊 0.0';const have=document.createElement('span');have.innerHTML='<ruby>走<rt>はし</rt></ruby>っている ';detail.append(have,count,' → ',got);if(out){const fix=document.createElement('span');fix.innerHTML='<br>🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby>';detail.append(fix)}}
+  else if(out)detail.innerHTML='🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby>（<ruby>走<rt>はし</rt></ruby>れない）';
   else detail.innerHTML='まだ '+MOTSU+'っていない';
   li.append(chip,label,detail);list.append(li);
  }
- document.getElementById('running').textContent=running+'本';
+ document.getElementById('running').textContent=(running+stopped)+'本';
  frame();
 }
 function arrive(train,station,x,y){
@@ -4024,7 +4089,7 @@ addEventListener('message',event=>{
  if(event.source!==parent||event.data?.type!=='streamlit:render')return;
  const args=event.data.args||{};
  if(started&&args.sid===sid){resize();return}   // 保存のあとの再描画では、走っている電車をそのままにする
- started=true;sid=String(args.sid||'');owned=args.owned||{};
+ started=true;sid=String(args.sid||'');owned=args.owned||{};broken=args.broken||{};
  base={people:Number(args.base?.people)||0,points:Number(args.base?.points)||0};
  const resume=args.resume||{};
  session={people:Number(resume.people)||0,points:Number(resume.points)||0,seconds:Number(resume.seconds)||0};lastSaved=session.points;
@@ -4054,15 +4119,20 @@ def cm_train_map_component():
     return components.declare_component('cm_train_map', path=str(folder))
 
 
-def cm_train_map_owned(collection):
-    """路線ごとの、持っている電車の本数（同じ車両を2枚持っていれば2本）。"""
-    owned = {}
+def cm_train_map_owned(collection, fleet=None):
+    """路線ごとの (走れる本数, 故障している本数)。同じ車両を2枚持っていれば2本。故障した電車は走らない。"""
+    owned = {}; broken = {}
+    trains = (fleet or {}).get('trains') or {}
     for train in CM_TRAIN_SYMBOLS:
         count = safe_int((collection or {}).get(train))
         if count > 0:
             line = train.split('/', 1)[0]
-            owned[line] = owned.get(line, 0) + count
-    return owned
+            out = min(count, max(0, safe_int((trains.get(train) or {}).get('broken'))))
+            if count - out:
+                owned[line] = owned.get(line, 0) + count - out
+            if out:
+                broken[line] = broken.get(line, 0) + out
+    return owned, broken
 
 
 def render_train_map(profile):
@@ -4071,9 +4141,10 @@ def render_train_map(profile):
     state = st.session_state.get('cm_train_map')
     if not state or state.get('profile') != profile:
         try:
-            owned = cm_train_map_owned(cm_train_request('cm_train_overview_v3', profile).get('collection'))
+            overview = cm_train_request('cm_train_overview_v3', profile)
+            owned, broken = cm_train_map_owned(overview.get('collection'), overview.get('fleet'))
             totals = cm_train_request('cm_train_map_v1', profile)
-            state = {'profile': profile, 'sid': secrets.token_urlsafe(12), 'owned': owned, 'seq': 0,
+            state = {'profile': profile, 'sid': secrets.token_urlsafe(12), 'owned': owned, 'broken': broken, 'seq': 0,
                      'base': {'people': safe_int(totals.get('people')), 'points': safe_int(totals.get('points'))},
                      'resume': {'people': 0, 'points': 0, 'seconds': 0}}
         except Exception as exc:
@@ -4083,10 +4154,12 @@ def render_train_map(profile):
                 st.rerun()
             return
         st.session_state['cm_train_map'] = state
-    if not state['owned']:
+    if not state['owned'] and not state['broken']:
         st.caption('電車ルーレットで 電車が あたると、ここで 走らせることが できます。')
+    if state['broken']:
+        st.caption(f"🔧 故障した電車が {sum(state['broken'].values())}本 あります。「ルーレット」の画面で、金メダルで なおせます。")
     event = cm_train_map_component()(
-        sid=state['sid'], owned=state['owned'], base=state['base'], resume=state['resume'],
+        sid=state['sid'], owned=state['owned'], broken=state['broken'], base=state['base'], resume=state['resume'],
         key='cm_train_map_' + state['sid'], default=None)
     if isinstance(event, dict) and event.get('sid') == state['sid'] and safe_int(event.get('seq')) > state['seq']:
         state['seq'] = safe_int(event.get('seq'))
