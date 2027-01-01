@@ -3813,6 +3813,7 @@ def render_train_roulette(profile):
 
 # ── 電車マップ（2027-01-01、試作） ─────────────────────────────────────
 # 電車ルーレットの横の「マップ」。東京の簡略路線図に、電車ルーレットで獲得した電車を走らせる。
+# ・路線の一覧には「持っている○本 → 😊（マップを開いてからその路線でたまったニコリン）」を出し、本数が多いほど多くもらえることが見て分かるようにする。
 # ・持っている電車は全部が自動で走る。地図に出すのは路線ごとに代表の1編成だけで、走っている本数（同じ車両の2枚目以降も数える）を数字で添える。
 # ・駅に着くたびに人が乗り、「運んだ人数 × 乗った駅の数」がたまる。5000たまるごとにニコリンマーク1枚（画面の NIKO）。
 #   乗る人数は、走っている本数に比例。大きい駅は多く、走っている路線が2つ以上通る駅（のりかえ駅）は1.5倍。
@@ -3841,22 +3842,24 @@ ruby rt{font-size:.5em}
 .pop{font-size:13px;font-weight:800;fill:#c8192c;paint-order:stroke;stroke:#fff;stroke-width:3px}
 .wide .pop{font-size:20px}
 .lines{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0 0;padding:0;list-style:none}
-.lines li{display:flex;align-items:center;gap:6px;border:1px solid #e0e7ee;border-radius:10px;background:#fff;padding:5px 7px;font-size:13px;line-height:1.5;min-width:0}
+.rule{margin:10px 2px 0;font-size:13.5px;line-height:2;color:#24344e}.rule b{color:#8a5a00}
+.lines li{display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:6px;align-items:center;border:1px solid #e0e7ee;border-radius:10px;background:#fff;padding:5px 7px;font-size:13px;line-height:1.5;min-width:0}
+.lines em{grid-column:2;font-style:normal;font-size:12.5px;color:#68778a;white-space:nowrap}.lines em b{font-size:15px;color:#24344e}.lines em u{text-decoration:none;font-weight:800;color:#8a5a00}
 .lines li.none{opacity:.5}
 .lines i{flex:0 0 12px;height:12px;border-radius:50%}
-.lines span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lines b{flex:0 0 auto}
+.lines li>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .note{margin:8px 2px 0;font-size:12.5px;line-height:1.9;color:#68778a}
 </style></head><body>
 <div class="score">
  <div class="niko">😊 ニコリン<strong id="niko">0</strong></div>
  <div><ruby>運<rt>はこ</rt></ruby>んだ<ruby>人<rt>ひと</rt></ruby><strong id="people">0</strong></div>
- <div><ruby>走<rt>はし</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby><strong id="running">0</strong></div>
+ <div><ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby><strong id="running">0</strong></div>
 </div>
 <div class="views"><button type="button" id="v-center" aria-pressed="true"><ruby>都心<rt>としん</rt></ruby></button><button type="button" id="v-wide" aria-pressed="false"><ruby>東京都<rt>とうきょうと</rt></ruby>ぜんぶ</button></div>
 <svg id="map" viewBox="440 100 470 520" role="img" aria-label="東京の路線図"></svg>
+<p class="rule"><ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>は、ぜんぶ <ruby>走<rt>はし</rt></ruby>っています。<b><ruby>本数<rt>ほんすう</rt></ruby>が <ruby>多<rt>おお</rt></ruby>い <ruby>路線<rt>ろせん</rt></ruby>ほど、😊ニコリンが たくさん もらえます。</b></p>
 <ul class="lines" id="lines"></ul>
-<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>駅<rt>えき</rt></ruby>に <ruby>着<rt>つ</rt></ruby>くと <ruby>人<rt>ひと</rt></ruby>が <ruby>乗<rt>の</rt></ruby>ります。たくさんの<ruby>人<rt>ひと</rt></ruby>を <ruby>遠<rt>とお</rt></ruby>くまで <ruby>運<rt>はこ</rt></ruby>ぶほど、ニコリンが <ruby>増<rt>ふ</rt></ruby>えます。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。<ruby>数字<rt>すうじ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>っている<ruby>本数<rt>ほんすう</rt></ruby>です。</p>
+<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>駅<rt>えき</rt></ruby>に <ruby>着<rt>つ</rt></ruby>くと <ruby>人<rt>ひと</rt></ruby>が <ruby>乗<rt>の</rt></ruby>ります。たくさんの<ruby>人<rt>ひと</rt></ruby>を <ruby>遠<rt>とお</rt></ruby>くまで <ruby>運<rt>はこ</rt></ruby>ぶほど、ニコリンが <ruby>増<rt>ふ</rt></ruby>えます。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。「×3」は、その<ruby>路線<rt>ろせん</rt></ruby>で <ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>が 3<ruby>本<rt>ぼん</rt></ruby> <ruby>走<rt>はし</rt></ruby>っている、という<ruby>意味<rt>いみ</rt></ruby>です。3<ruby>本<rt>ぼん</rt></ruby>なら、<ruby>乗<rt>の</rt></ruby>る<ruby>人<rt>ひと</rt></ruby>も 3<ruby>倍<rt>ばい</rt></ruby>です。</p>
 <script>
 'use strict';
 const ICONS=/*ICONS*/{}/*END*/;
@@ -3888,12 +3891,14 @@ const LINES=[
 ['metro_hanzomon','半蔵門線','#9b7cb6',[0,0],0,['渋谷','表参道','赤坂見附','大手町','錦糸町','押上']],
 ['metro_namboku','南北線','#00ada9',[0,0],0,['目黒','六本木','赤坂見附','飯田橋','後楽園','王子','赤羽']],
 ['metro_fukutoshin','副都心線','#bb641d',[6,0],0,['成増','池袋','新宿','渋谷']]];
+const MOTSU='<ruby>持<rt>も</rt></ruby>';
 const NIKO=5000;      // ニコリン1枚に必要な「人×駅」
 const SPEED=46;       // 地図の上で1秒に進む長さ
 const DWELL=.55;      // 駅に止まる秒数
 const SVG='http://www.w3.org/2000/svg';
 const el=(name,attrs,text)=>{const n=document.createElementNS(SVG,name);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!=null)n.textContent=text;return n};
 const map=document.getElementById('map');
+let earned={};   // 路線ごとの、マップを開いてからたまった「人×駅」
 let owned={},base={people:0,points:0},session={people:0,points:0,seconds:0},started=false,trains=[],saveSeq=0,lastSaved=-1,sid='';
 function build(){
  map.replaceChildren();
@@ -3933,8 +3938,10 @@ function build(){
   const li=document.createElement('li');if(!n)li.className='none';
   const chip=document.createElement('i');chip.style.background=n?color:'#cfd8d4';
   const label=document.createElement('span');label.textContent=name;
-  const count=document.createElement('b');count.textContent=n?n+'本':'－';
-  li.append(chip,label,count);list.append(li);
+  const detail=document.createElement('em');
+  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.id='got-'+key;got.textContent='😊 0.0';const have=document.createElement('span');have.innerHTML=MOTSU+'っている ';detail.append(have,count,' → ',got)}
+  else detail.innerHTML='まだ '+MOTSU+'っていない';
+  li.append(chip,label,detail);list.append(li);
  }
  document.getElementById('running').textContent=running+'本';
  frame();
@@ -3945,10 +3952,10 @@ function arrive(train,station,x,y){
  const bonus=(build.active[station]||0)>=2?1.5:1;            // のりかえ駅：走っている路線が2つ以上
  const people=Math.round(size*train.n*bonus*(.8+Math.random()*.4));
  const ride=1+Math.floor(Math.random()*Math.min(4,train.stops-1)); // 乗る駅の数
- session.people+=people;session.points+=people*ride;
+ session.people+=people;session.points+=people*ride;earned[train.key]=(earned[train.key]||0)+people*ride;
  const pops=document.getElementById('pops');
  if(pops.childElementCount<14){
-  const pop=el('text',{x,y:y-26,'text-anchor':'middle',class:'pop'},'+'+people.toLocaleString('ja-JP')+'人');
+  const pop=el('text',{x,y:y-26,'text-anchor':'middle',class:'pop'},'+'+people.toLocaleString('ja-JP')+'人（'+train.n+'本）');
   pops.append(pop);const born=performance.now();
   const rise=now=>{const k=(now-born)/900;if(k>=1){pop.remove();return}pop.setAttribute('y',y-26-k*16);pop.setAttribute('opacity',1-k);requestAnimationFrame(rise)};
   requestAnimationFrame(rise);
@@ -3984,6 +3991,7 @@ function show(){
  const points=base.points+session.points,people=base.people+session.people;
  document.getElementById('niko').textContent=Math.floor(points/NIKO).toLocaleString('ja-JP')+'枚';
  document.getElementById('people').textContent=people.toLocaleString('ja-JP')+'人';
+ for(const key in earned){const got=document.getElementById('got-'+key);if(got)got.textContent='😊 '+(earned[key]/NIKO).toFixed(1)}
 }
 let last=0,shown=0,looping=false;
 function tick(now){
