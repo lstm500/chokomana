@@ -3416,7 +3416,13 @@ CM_TRAIN_STYLE = """<style>
 }
 .cm-train-card-broken .cm-train-card-art{filter:grayscale(1);opacity:.55}
 .cm-train-broken-badge{display:block;margin-top:2px;padding:1px 6px;border-radius:8px;background:#fde3e3;color:#a11a1a;font-size:11.5px;font-weight:800;white-space:nowrap}
-.st-key-cm_train_repairs button{min-height:48px}
+.st-key-cm_train_repairs{display:none}
+.cm-train-broken-note{margin:10px 0;padding:10px 12px;border:1px solid #e9b4b4;border-radius:12px;background:#fdeeee;color:#8a1a1a;font-size:15px;font-weight:700;line-height:2.1}
+.cm-train-card-jump{outline:4px solid #e0a100;outline-offset:2px;animation:cm-train-jump 1.1s ease-in-out 3}
+@keyframes cm-train-jump{50%{outline-color:#fff3c4}}
+.cm-train-detail-repair{margin:12px 0 4px;padding:10px;border:1px solid #e9b4b4;border-radius:12px;background:#fdeeee;color:#8a1a1a;font-size:15px;font-weight:700;line-height:2}
+.cm-train-detail-repair p{margin:0 0 6px}
+.cm-train-detail-fix{display:block;width:100%;min-height:52px;border:0;border-radius:11px;background:#b57b00;color:#fff;font-size:16px;font-weight:800;cursor:pointer}
 .cm-train-card{display:grid;justify-items:center;gap:3px;width:100%;padding:8px;
   border:1px solid var(--cm-train-card-border,#aac5d5);border-radius:12px;
   background:var(--cm-train-card-background,#eef5f8);color:#17344f;
@@ -3582,6 +3588,11 @@ CM_TRAIN_COLLECTION_POPUP = """<dialog class="cm-train-detail" id="cm-train-deta
     <strong></strong>
   </div>
   <div class="cm-train-feature"></div>
+  <div class="cm-train-detail-repair" hidden>
+    <p>🔧 <ruby>故障<rt>こしょう</rt></ruby>しています（<span class="cm-train-detail-broken"></span>まい）。なおすまで、マップで <ruby>走<rt>はし</rt></ruby>れません。</p>
+    <button type="button" class="cm-train-detail-fix">🔧 <ruby>電車<rt>でんしゃ</rt></ruby>を <ruby>修理<rt>しゅうり</rt></ruby>する（<ruby>金<rt>きん</rt></ruby>メダル1<ruby>枚<rt>まい</rt></ruby>）</button>
+    <p class="cm-train-detail-nogold" hidden><ruby>金<rt>きん</rt></ruby>メダルが ないので、なおせません。</p>
+  </div>
   <button type="button" class="cm-train-detail-close" autofocus>とじる</button>
 </dialog>
 <script>
@@ -3601,9 +3612,35 @@ CM_TRAIN_COLLECTION_POPUP = """<dialog class="cm-train-detail" id="cm-train-deta
     popup.querySelector(".cm-train-detail-series").textContent = card.dataset.series;
     popup.querySelector(".cm-train-detail-sign strong").textContent = card.dataset.destination;
     popup.querySelector(".cm-train-feature").textContent = card.dataset.feature;
+    // 故障している電車：「電車を修理する」を出す。押すと、画面の外に置いた同じ番号の修理ボタンを押す（金メダル1枚）。
+    const repair = popup.querySelector(".cm-train-detail-repair");
+    repair.hidden = !(Number(card.dataset.broken) > 0 && card.dataset.repair !== "");
+    repair.dataset.repair = card.dataset.repair || "";
+    popup.querySelector(".cm-train-detail-broken").textContent = card.dataset.broken || "";
+    popup.querySelector(".cm-train-detail-nogold").hidden = true;
     popup.showModal();
   });
+  popup.querySelector(".cm-train-detail-fix").addEventListener("click", event => {
+    const repair = popup.querySelector(".cm-train-detail-repair");
+    const button = document.querySelector(".st-key-cm_train_repair_" + repair.dataset.repair + " button");
+    if (!button || button.disabled) {
+      event.stopPropagation();
+      popup.querySelector(".cm-train-detail-nogold").hidden = false;
+      return;
+    }
+    button.click();
+  });
   popup.addEventListener("click", () => popup.close());
+  // マップの「故障」から来たとき：その路線の最初の故障した電車まで動かして、しばらく目立たせる。
+  const jump = root.querySelector(".cm-train-jump-to");
+  if (jump) window.setTimeout(() => {
+    const cards = [...root.querySelectorAll(".cm-train-card-broken")];
+    const card = cards.find(item => (item.dataset.train || "").startsWith(jump.dataset.line + "/")) || cards[0];
+    if (!card) return;
+    card.scrollIntoView({block: "center", behavior: "smooth"});
+    card.classList.add("cm-train-card-jump");
+    window.setTimeout(() => card.classList.remove("cm-train-card-jump"), 4000);
+  }, 350);
 })();
 </script>"""
 
@@ -3644,8 +3681,11 @@ def cm_train_card_highlight(owned, *, before=False):
     return style
 
 
-def cm_train_collection(collection, pending_prizes=(), *, recent_new=None, broken=None, broken_first=False):
-    """broken は {車両: 故障している数}。broken_first のときは、故障している車両を先に並べる（その中の順番はいつもと同じ）。"""
+def cm_train_collection(collection, pending_prizes=(), *, recent_new=None, broken=None, broken_first=False, repair_index=None, jump=None):
+    """broken は {車両: 故障している数}。broken_first のときは、故障している車両を先に並べる（その中の順番はいつもと同じ）。
+    repair_index は {車両: 修理ボタンの番号}（cm_train_repairs の戻り値）。故障した電車を押すと、ポップアップに「電車を修理する」が出る。
+    jump に路線のキー（または 'any'）を渡すと、その路線の最初の故障した電車まで画面を動かして目立たせる。"""
+    repair_index = repair_index or {}
     recent_new = recent_new or {}
     broken = broken or {}
     cards = []
@@ -3680,7 +3720,8 @@ def cm_train_collection(collection, pending_prizes=(), *, recent_new=None, broke
         styling = f' style="{highlight}"' if highlight else ""
         cards.append(
             f'<button type="button" class="cm-train-card{state}"{styling} aria-haspopup="dialog" '
-            f'aria-controls="cm-train-detail" data-line="{html.escape(line, quote=True)}" '
+            f'aria-controls="cm-train-detail" data-line="{html.escape(line, quote=True)}" data-train="{html.escape(train, quote=True)}" '
+            f'data-broken="{out_of_order}" data-repair="{repair_index.get(train, "") if out_of_order else ""}" '
             f'data-series="{html.escape(series, quote=True)}" data-destination="{html.escape(destination, quote=True)}" '
             f'data-feature="{html.escape(feature, quote=True)}">'
             f'<img class="cm-train-card-art" src="{image}" loading="lazy" alt="" />'
@@ -3691,7 +3732,8 @@ def cm_train_collection(collection, pending_prizes=(), *, recent_new=None, broke
     if cards:
         empty = (f'<p class="cm-train-empty-before">{empty_message}</p>'
                  if not already_owned else "")
-        st.html('<div>' + empty + '<div class="cm-train-collection">' + "".join(cards)
+        target = '<span class="cm-train-jump-to" data-line="' + html.escape(str(jump), quote=True) + '" hidden></span>' if jump else ''
+        st.html('<div>' + empty + target + '<div class="cm-train-collection">' + "".join(cards)
                 + '</div>' + CM_TRAIN_COLLECTION_POPUP + '</div>', unsafe_allow_javascript=True)
     else:
         st.caption(empty_message)
@@ -3735,18 +3777,20 @@ def cm_train_run_repair(profile):
 
 
 def cm_train_repairs(profile, collection, broken, gold):
-    """故障した電車の一覧と「なおす」ボタン（金メダル1枚で1両）。"""
-    rows = [(train, min(int(collection.get(train, 0)), safe_int(broken.get(train)))) for train in CM_TRAIN_SYMBOLS]
-    rows = [(train, count) for train, count in rows if count > 0]
+    """故障した電車ごとの「修理する」ボタン（金メダル1枚で1両）を、見えない場所に置く。戻り値は {車両: ボタンの番号}。
+    子どもが押すのは、コレクションの故障した電車を押すと出るポップアップの「電車を修理する」。それが、ここの同じ番号のボタンを押す。"""
+    rows = [train for train in CM_TRAIN_SYMBOLS if min(int(collection.get(train, 0)), safe_int(broken.get(train))) > 0]
     if not rows:
-        return
-    st.subheader("🔧 故障した電車")
-    st.caption(f"故障した電車は、マップで 走れません。金メダル1枚で 1両 なおせます。（金メダル：{gold}枚）")
+        return {}
+    total = sum(min(int(collection.get(train, 0)), safe_int(broken.get(train))) for train in rows)
+    st.markdown(f'<div class="cm-train-broken-note">🔧 <ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>が {total}まい あります。'
+                '<ruby>下<rt>した</rt></ruby>の コレクションで、<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>を <ruby>押<rt>お</rt></ruby>すと なおせます。'
+                f'（<ruby>金<rt>きん</rt></ruby>メダル：{gold}<ruby>枚<rt>まい</rt></ruby>）</div>', unsafe_allow_html=True)
     with st.container(key="cm_train_repairs"):
-        for train, count in rows:
-            line, series, _ = CM_TRAIN_SYMBOLS[train]
-            cm_button(f"🔧 {line} {series}（故障 {count}まい）を なおす · 金1枚", key="cm_train_repair_" + train,
-                      disabled=gold <= 0, use_container_width=True, on_click=cm_train_queue_repair, args=(profile, train))
+        for index, train in enumerate(rows):
+            cm_button("修理する", key=f"cm_train_repair_{index}", disabled=gold <= 0,
+                      on_click=cm_train_queue_repair, args=(profile, train))
+    return {train: index for index, train in enumerate(rows)}
 
 
 def cm_train_queue_gold(profile, count):
@@ -3867,15 +3911,18 @@ def render_train_roulette(profile):
               if isinstance(info, dict) and safe_int(info.get("broken")) > 0}
     if repair_notice:
         {"ok": st.success, "error": st.error}.get(repair_notice[0], st.info)(repair_notice[1])
-    cm_train_repairs(profile, collection, broken, safe_int(balances.get("gold")))
+    repair_index = cm_train_repairs(profile, collection, broken, safe_int(balances.get("gold")))
     st.subheader("電車コレクション")
     order = st.radio("ならべかた", ["いつもの順", "故障した電車を先に"], horizontal=True, key="cm_train_collection_order")
-    cm_train_collection(collection, pending_prizes, recent_new=recent_new, broken=broken, broken_first=order == "故障した電車を先に")
+    cm_train_collection(collection, pending_prizes, recent_new=recent_new, broken=broken, broken_first=order == "故障した電車を先に",
+                        repair_index=repair_index, jump=st.session_state.pop("cm_train_jump", None))
 
 
 # ── 電車マップ（2027-01-01、試作） ─────────────────────────────────────
 # 電車ルーレットの横の「マップ」。東京の簡略路線図に、電車ルーレットで獲得した電車を走らせる。
 # ・路線の一覧には「持っている○本 → 😊（マップを開いてからその路線でたまったニコリン）」を出し、本数が多いほど多くもらえることが見て分かるようにする。
+# ・いちばん上の「本日のニュース」：今日（日本時間）電車ルーレットで電車が増えた路線と本数（fleet の added_today）。日付が変わると消える。
+# ・路線の「故障 ○本 ▶ なおしに いく」を押すと、ルーレットの画面の、その路線の故障した電車まで移る。そこで電車を押すと「電車を修理する」が出る。
 # ・故障した電車（電車ルーレットの画面で金メダルで修理するまで）は走らない。一覧には「走っている○本」と「故障○本」を分けて出す。
 # ・持っている電車は全部が自動で走る。地図に出すのは路線ごとに代表の1編成だけで、走っている本数（同じ車両の2枚目以降も数える）を数字で添える。
 # ・ニコリンマークは「電車が走った時間」で数える（2027-01-01 変更）。銅・銀・金の3つで、銅100枚＝銀1枚、銀100枚＝金1枚に自動でランクアップする。
@@ -3893,6 +3940,8 @@ ruby rt{font-size:.5em}
 .score div{border:1px solid #e0e7ee;border-radius:12px;background:#fff;padding:6px 4px;text-align:center;font-size:12px;line-height:1.7}
 .score strong{display:block;font-size:19px;line-height:1.3}
 .score.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.news{margin:0 0 8px;padding:8px 10px;border:1px solid #b9d6c8;border-radius:12px;background:#eaf6ef;font-size:15px;line-height:2;color:#1f4a3a}
+.news b{display:block;font-size:13px;color:#3d7a63}
 .score .niko.gold{background:#fff3c4;border-color:#d8a93a}.score .niko.silver{background:#eef1f4;border-color:#aab4bd}.score .niko.bronze{background:#f7e3d3;border-color:#c98a5b}
 .score .niko strong::before{content:'😊 ';font-size:15px}
 .score small{display:block;font-size:11px;line-height:1.6;color:#68778a}
@@ -3914,12 +3963,14 @@ ruby rt{font-size:.5em}
 .lines{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0 0;padding:0;list-style:none}
 .rule{margin:10px 2px 0;font-size:13.5px;line-height:2;color:#24344e}.rule b{color:#8a5a00}
 .lines li{display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:6px;align-items:center;border:1px solid #e0e7ee;border-radius:10px;background:#fff;padding:5px 7px;font-size:13px;line-height:1.5;min-width:0}
-.lines em{grid-column:2;font-style:normal;font-size:12.5px;color:#68778a}.lines em span+span,.lines em>span:only-child{color:#a11a1a;font-weight:700}.lines em b{font-size:15px;color:#24344e}.lines em u{display:block;text-decoration:none;font-weight:800;color:#8a5a00;white-space:nowrap}
+.lines em{grid-column:2;font-style:normal;font-size:12.5px;color:#68778a}.lines .fix{display:block;width:100%;min-height:40px;margin-top:4px;border:1px solid #e9b4b4;border-radius:9px;background:#fdeeee;color:#8a1a1a;font-size:13px;font-weight:800;cursor:pointer}
+.lines li.none:has(.fix){opacity:1}.lines em b{font-size:15px;color:#24344e}.lines em u{display:block;text-decoration:none;font-weight:800;color:#8a5a00;white-space:nowrap}
 .lines li.none{opacity:.5}
 .lines i{flex:0 0 12px;height:12px;border-radius:50%}
 .lines li>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .note{margin:8px 2px 0;font-size:12.5px;line-height:1.9;color:#68778a}
 </style></head><body>
+<div class="news" id="news" hidden></div>
 <div class="score">
  <div class="niko gold"><ruby>金<rt>きん</rt></ruby>ニコリン<strong id="n-gold">0</strong></div>
  <div class="niko silver"><ruby>銀<rt>ぎん</rt></ruby>ニコリン<strong id="n-silver">0</strong></div>
@@ -3983,6 +4034,22 @@ let broken={};   // 路線ごとの、故障している本数（走らない）
 // work＝全部の電車が走った時間の合計（秒）。asOf＝それを数えた時刻。そこから先は「走っている本数 × たった時間」で増える。
 let owned={},work=0,asOf=0,working=0,started=false,trains=[],sid='';
 const worked=()=>work+working*Math.max(0,Date.now()/1000-asOf);
+// 故障の表示：押すと、電車ルーレットの画面の、その路線の故障した電車まで移る。
+function fixButton(key,out){
+ const b=document.createElement('button');b.type='button';b.className='fix';
+ b.innerHTML='🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby> ▶ なおしに いく';
+ b.onclick=()=>send('streamlit:setComponentValue',{dataType:'json',value:{jump:key,t:Date.now()}});
+ return b;
+}
+// 本日のニュース：今日、電車ルーレットで増えた電車（路線ごと）。日付が変わったら（日本時間の0時）消す。
+function showNews(added,until){
+ const box=document.getElementById('news'),rows=LINES.filter(line=>added[line[0]]>0);
+ clearTimeout(showNews.timer);
+ if(!rows.length||until*1000<=Date.now()){box.hidden=true;return}
+ box.innerHTML='<b>📰 <ruby>本日<rt>ほんじつ</rt></ruby>の ニュース</b>'+rows.map(line=>'<ruby>本日<rt>ほんじつ</rt></ruby>は、'+line[1]+'の <ruby>電車<rt>でんしゃ</rt></ruby>が '+Number(added[line[0]])+'<ruby>本<rt>ほん</rt></ruby> <ruby>追加<rt>ついか</rt></ruby>されました。').join('<br>');
+ box.hidden=false;
+ showNews.timer=setTimeout(()=>{box.hidden=true;resize()},Math.min(until*1000-Date.now(),2147000000));
+}
 function build(){
  map.replaceChildren();
  map.append(el('text',{x:150,y:430,class:'area'},'多摩'),el('text',{x:800,y:560,class:'area'},'東京湾'));
@@ -4022,8 +4089,8 @@ function build(){
   const chip=document.createElement('i');chip.style.background=n?color:'#cfd8d4';
   const label=document.createElement('span');label.textContent=name;
   const detail=document.createElement('em');
-  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.innerHTML='1か<ruby>月<rt>げつ</rt></ruby>で <ruby>金<rt>きん</rt></ruby>😊 <ruby>約<rt>やく</rt></ruby>'+n+'<ruby>枚<rt>まい</rt></ruby>ぶん';const have=document.createElement('span');have.innerHTML='<ruby>走<rt>はし</rt></ruby>っている ';detail.append(have,count,got);if(out){const fix=document.createElement('span');fix.innerHTML='<br>🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby>';detail.append(fix)}}
-  else if(out)detail.innerHTML='🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby>（<ruby>走<rt>はし</rt></ruby>れない）';
+  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.innerHTML='1か<ruby>月<rt>げつ</rt></ruby>で <ruby>金<rt>きん</rt></ruby>😊 <ruby>約<rt>やく</rt></ruby>'+n+'<ruby>枚<rt>まい</rt></ruby>ぶん';const have=document.createElement('span');have.innerHTML='<ruby>走<rt>はし</rt></ruby>っている ';detail.append(have,count,got);if(out)detail.append(fixButton(key,out))}
+  else if(out)detail.append(fixButton(key,out));
   else detail.innerHTML='まだ '+MOTSU+'っていない';
   li.append(chip,label,detail);list.append(li);
  }
@@ -4109,7 +4176,7 @@ addEventListener('message',event=>{
  started=true;sid=String(args.sid||'');owned=args.owned||{};broken=args.broken||{};
  work=Number(args.work_seconds)||0;asOf=Number(args.as_of)||Date.now()/1000;working=0;
  for(const key in owned)working+=Number(owned[key])||0;
- build();show();place();resize();
+ build();showNews(args.added_today||{},Number(args.news_until)||0);show();place();resize();
 });
 new ResizeObserver(resize).observe(document.body);
 send('streamlit:componentReady',{apiVersion:1});
@@ -4155,12 +4222,21 @@ def render_train_map(profile):
     import secrets
     st.markdown('<div class="cm-page-heading">電車マップ</div>', unsafe_allow_html=True)
     state = st.session_state.get('cm_train_map')
-    if not state or state.get('profile') != profile:
+    # 日付が変わったら読み直す（本日のニュースを消し、故障の状況も新しくする）。
+    if not state or state.get('profile') != profile or time.time() >= state.get('news_until', 0):
         try:
             overview = cm_train_request('cm_train_overview_v3', profile)
             owned, broken = cm_train_map_owned(overview.get('collection'), overview.get('fleet'))
             fleet = overview.get('fleet') or {}
+            added = {}
+            for train, count in (fleet.get('added_today') or {}).items():
+                if train in CM_TRAIN_SYMBOLS and safe_int(count) > 0:
+                    line = train.split('/', 1)[0]
+                    added[line] = added.get(line, 0) + safe_int(count)
+            jst_now = datetime.now(timezone(timedelta(hours=9)))
+            midnight = (jst_now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
             state = {'profile': profile, 'sid': secrets.token_urlsafe(12), 'owned': owned, 'broken': broken,
+                     'added_today': added, 'news_until': midnight.timestamp(),
                      'work_seconds': safe_int(fleet.get('work_seconds')), 'as_of': float(fleet.get('as_of') or time.time())}
         except Exception as exc:
             cm_diag_record('operation', 'cm_train_map_load', status='error', error=exc)
@@ -4172,10 +4248,17 @@ def render_train_map(profile):
     if not state['owned'] and not state['broken']:
         st.caption('電車ルーレットで 電車が あたると、ここで 走らせることが できます。')
     if state['broken']:
-        st.caption(f"🔧 故障した電車が {sum(state['broken'].values())}本 あります。「ルーレット」の画面で、金メダルで なおせます。")
-    cm_train_map_component()(
+        st.caption(f"🔧 故障した電車が {sum(state['broken'].values())}本 あります。下の 路線の「故障 ▶ なおしに いく」を 押すと、なおす 画面に 移ります。")
+    event = cm_train_map_component()(
         sid=state['sid'], owned=state['owned'], broken=state['broken'], work_seconds=state['work_seconds'], as_of=state['as_of'],
+        added_today=state['added_today'], news_until=state['news_until'],
         key='cm_train_map_' + state['sid'], default=None)
+    # 路線の「故障 ○本 ▶ なおしに いく」を押したとき：ルーレットの画面に移り、その路線の故障した電車まで動かす。
+    if isinstance(event, dict) and event.get('jump') and event.get('t') != state.get('jumped'):
+        state['jumped'] = event.get('t')
+        st.session_state['cm_train_view'] = 'roulette'
+        st.session_state['cm_train_jump'] = str(event['jump'])[:40]
+        st.rerun()
 
 
 def render_train_page(profile):
