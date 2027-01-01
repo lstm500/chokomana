@@ -3922,6 +3922,7 @@ def render_train_roulette(profile):
 # 電車ルーレットの横の「マップ」。東京の簡略路線図に、電車ルーレットで獲得した電車を走らせる。
 # ・路線の一覧には「持っている○本 → 😊（マップを開いてからその路線でたまったニコリン）」を出し、本数が多いほど多くもらえることが見て分かるようにする。
 # ・いちばん上の「本日のニュース」：今日（日本時間）電車ルーレットで電車が増えた路線と本数（fleet の added_today）。日付が変わると消える。
+# ・ニュースの下の「事件」：故障している電車がある路線を「○○線の電車が○本 故障しました」と出す（なおすまで出つづける）。押したときの動きは下と同じ。
 # ・路線の「故障 ○本 ▶ なおしに いく」を押すと、ルーレットの画面の、その路線の故障した電車まで移る。そこで電車を押すと「電車を修理する」が出る。
 # ・故障した電車（電車ルーレットの画面で金メダルで修理するまで）は走らない。一覧には「走っている○本」と「故障○本」を分けて出す。
 # ・持っている電車は全部が自動で走る。地図に出すのは路線ごとに代表の1編成だけで、走っている本数（同じ車両の2枚目以降も数える）を数字で添える。
@@ -3942,6 +3943,9 @@ ruby rt{font-size:.5em}
 .score.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .news{margin:0 0 8px;padding:8px 10px;border:1px solid #b9d6c8;border-radius:12px;background:#eaf6ef;font-size:15px;line-height:2;color:#1f4a3a}
 .news b{display:block;font-size:13px;color:#3d7a63}
+.incident{margin:0 0 8px;padding:8px 10px;border:1px solid #e9b4b4;border-radius:12px;background:#fdeeee;color:#8a1a1a}
+.incident b{display:block;font-size:13px;line-height:2}
+.incident button{display:block;width:100%;min-height:44px;margin-top:4px;padding:4px 8px;border:1px solid #e9b4b4;border-radius:9px;background:#fff;color:#8a1a1a;font-size:15px;font-weight:700;line-height:1.9;text-align:left;cursor:pointer}
 .score .niko.gold{background:#fff3c4;border-color:#d8a93a}.score .niko.silver{background:#eef1f4;border-color:#aab4bd}.score .niko.bronze{background:#f7e3d3;border-color:#c98a5b}
 .score .niko strong::before{content:'😊 ';font-size:15px}
 .score small{display:block;font-size:11px;line-height:1.6;color:#68778a}
@@ -3971,6 +3975,7 @@ ruby rt{font-size:.5em}
 .note{margin:8px 2px 0;font-size:12.5px;line-height:1.9;color:#68778a}
 </style></head><body>
 <div class="news" id="news" hidden></div>
+<div class="incident" id="incident" hidden></div>
 <div class="score">
  <div class="niko gold"><ruby>金<rt>きん</rt></ruby>ニコリン<strong id="n-gold">0</strong></div>
  <div class="niko silver"><ruby>銀<rt>ぎん</rt></ruby>ニコリン<strong id="n-silver">0</strong></div>
@@ -4040,6 +4045,19 @@ function fixButton(key,out){
  b.innerHTML='🔧 <ruby>故障<rt>こしょう</rt></ruby> '+out+'<ruby>本<rt>ほん</rt></ruby> ▶ なおしに いく';
  b.onclick=()=>send('streamlit:setComponentValue',{dataType:'json',value:{jump:key,t:Date.now()}});
  return b;
+}
+// 事件：故障している電車がある路線。なおすまで出つづける。押すと、ルーレットの画面の、その路線の故障した電車まで移る。
+function showIncidents(){
+ const box=document.getElementById('incident'),rows=LINES.filter(line=>broken[line[0]]>0);
+ box.replaceChildren();box.hidden=!rows.length;
+ if(!rows.length)return;
+ const title=document.createElement('b');title.innerHTML='🚨 <ruby>事件<rt>じけん</rt></ruby>';box.append(title);
+ for(const [key,name] of rows){
+  const b=document.createElement('button');b.type='button';
+  b.innerHTML=name+'の <ruby>電車<rt>でんしゃ</rt></ruby>が '+Number(broken[key])+'<ruby>本<rt>ほん</rt></ruby> <ruby>故障<rt>こしょう</rt></ruby>しました。▶ なおしに いく';
+  b.onclick=()=>send('streamlit:setComponentValue',{dataType:'json',value:{jump:key,t:Date.now()}});
+  box.append(b);
+ }
 }
 // 本日のニュース：今日、電車ルーレットで増えた電車（路線ごと）。日付が変わったら（日本時間の0時）消す。
 function showNews(added,until){
@@ -4176,7 +4194,7 @@ addEventListener('message',event=>{
  started=true;sid=String(args.sid||'');owned=args.owned||{};broken=args.broken||{};
  work=Number(args.work_seconds)||0;asOf=Number(args.as_of)||Date.now()/1000;working=0;
  for(const key in owned)working+=Number(owned[key])||0;
- build();showNews(args.added_today||{},Number(args.news_until)||0);show();place();resize();
+ build();showNews(args.added_today||{},Number(args.news_until)||0);showIncidents();show();place();resize();
 });
 new ResizeObserver(resize).observe(document.body);
 send('streamlit:componentReady',{apiVersion:1});
@@ -4248,7 +4266,7 @@ def render_train_map(profile):
     if not state['owned'] and not state['broken']:
         st.caption('電車ルーレットで 電車が あたると、ここで 走らせることが できます。')
     if state['broken']:
-        st.caption(f"🔧 故障した電車が {sum(state['broken'].values())}本 あります。下の 路線の「故障 ▶ なおしに いく」を 押すと、なおす 画面に 移ります。")
+        st.caption(f"🔧 故障した電車が {sum(state['broken'].values())}本 あります。「事件」を 押すと、なおす 画面に 移ります。")
     event = cm_train_map_component()(
         sid=state['sid'], owned=state['owned'], broken=state['broken'], work_seconds=state['work_seconds'], as_of=state['as_of'],
         added_today=state['added_today'], news_until=state['news_until'],
