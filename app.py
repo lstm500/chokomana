@@ -3360,6 +3360,8 @@ CM_TRAIN_STYLE = """<style>
 .st-key-cm_train_views [data-testid=stHorizontalBlock]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem}
 .st-key-cm_train_views [data-testid=stColumn]{min-width:0;width:100%!important}
 .st-key-cm_train_views button{min-height:44px;padding:.25rem .4rem}
+.cm-plan-nth{display:inline-block;margin-left:.5rem;padding:0 .5rem;border-radius:999px;background:#eef1f4;color:#445468;font-size:.8rem;font-weight:700;line-height:1.9;vertical-align:middle;white-space:nowrap}
+.cm-plan-nth.cm-plan-first{background:#c8192c;color:#fff}
 :is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]){padding:.55rem .7rem;border:1px solid #e0e7ee;border-radius:14px;background:#fff;gap:.35rem}
 [class*="st-key-cm_hire_have_"]{border-color:#b9d6c8!important;background:#f3faf6!important}
 :is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]) [data-testid=stHorizontalBlock]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;align-items:center}
@@ -8203,7 +8205,16 @@ def cm_plan_candidates(menus, analysis, today, focus=(), hold=()):
             candidates.append({**m, 'duration_ms':int(duration), 'duration_basis':'measured' if measured else 'provisional',
                 'reason':reason, 'score':score, 'key':key(m), 'accuracy':ss.get('accuracy')})
     candidates.extend(cm_english_candidates(menus, analysis, today, focus))
+    # 何回目か（2027-01-02）：今日より前に、この単元をやり終えた回数（教材の版がちがっても同じ単元として数える）。
+    # きょうやることに「初回」「○回目」と出す。みまもりも同じ値（times_before）を読む。
+    from collections import defaultdict
+    before = defaultdict(int)
+    for (source, menu, _version), count in analysis.get('completed', {}).items():
+        before[(source, menu)] += count
+    for (source, menu, _version), count in analysis.get('today_counts', {}).items():
+        before[(source, menu)] -= count
     for candidate in candidates:
+        candidate['times_before'] = max(0, before.get((candidate['source_app'], candidate['menu_id']), 0))
         cm_medal_candidate(candidate, analysis)
         if candidate['key'][:2] in focus:
             candidate['focused'] = True
@@ -10807,12 +10818,18 @@ def cm_plan_items_html(items, links=None, *, closed=False, bets=None, bet_links=
         else:
             action='<span class="cm-plan-postponed">接続を確認して<br>更新してください</span>'
         progress=f'{count}／{total}回' if count else f'全{total}回'
+        # 何回目か：これからやる回（達成済みなら、今日やった最後の回）。初めての単元は赤い「初回」。
+        nth = ''
+        if type(item.get('times_before')) is int:
+            number = item['times_before'] + (max(count, 1) if done else count + 1)
+            nth = ('<span class="cm-plan-nth cm-plan-first"><ruby>初回<rt>しょかい</rt></ruby></span>' if number <= 1
+                   else f'<span class="cm-plan-nth">{number}<ruby>回目<rt>かいめ</rt></ruby></span>')
         if count and len(item.get('medals',[]))<count and 'challenge' in item.get('mode_options',[]):
             medals+='<span class="cm-plan-medal-pending">メダル反映待ち</span>'
         status=badge+('<div class="cm-plan-earned">'+medals+'</div>' if medals else '')
         parts.append('<li id="'+cm_notice_anchor('plan',item['source_app'],item['plan_item_id'])+'" class="cm-plan-item cm-plan-source-'+html.escape(item['source_app'],quote=True)+(' cm-plan-done' if done else '')+'">'+
             '<div class="cm-plan-heading"><span class="cm-plan-number">'+str(n)+'</span><span class="cm-plan-subject">'+subject+'</span>'+('<span class="cm-plan-subject cm-plan-required">必須</span>' if item.get('required') else '')+'</div>'+
-            '<h3>'+label+'</h3><div class="cm-plan-info"><span class="cm-plan-time">約'+cm_minutes(item['duration_ms']*max(0,total-count))+'分</span><span class="cm-plan-progress" aria-label="'+str(count)+'／'+str(total)+'回 完了">'+progress+'</span></div>'+
+            '<h3>'+label+nth+'</h3><div class="cm-plan-info"><span class="cm-plan-time">約'+cm_minutes(item['duration_ms']*max(0,total-count))+'分</span><span class="cm-plan-progress" aria-label="'+str(count)+'／'+str(total)+'回 完了">'+progress+'</span></div>'+
             ('<div class="cm-plan-status">'+status+'</div>' if status else '')+
             cm_support_html(support,item.get('plan_item_id'),item['source_app'],unread_only=True)+
             cm_support_html(menu_support,item.get('menu_id'),item['source_app'],unread_only=True)+
