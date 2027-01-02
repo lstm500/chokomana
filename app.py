@@ -24,7 +24,7 @@ Optional Streamlit Secrets:
   GEOMETRY_APP_URL = "https://...streamlit.app"
   ENGLISH_APP_URL = "https://...streamlit.app"
   GEOGRAPHY_APP_URL = "https://chokomanasocialgeography-zcrrjkj2kznmos8j28zae5.streamlit.app/"
-  DOUTOKU_APP_URL = "https://...streamlit.app"   # 道徳。設定するとホームに「あそぶ」が出る（未設定なら「じゅんび中」）
+  DOUTOKU_APP_URL = "https://chokomanadoutoku-tx2gs7gftcotqnhuryr9r9.streamlit.app/"   # 道徳。未設定ならこのURLを使う
 
 Security: username/password accounts and sessions are verified server-side; launch tickets are one-time,
 service/secret keys are kept only in the Python server process.
@@ -55,6 +55,7 @@ TOKYO = ZoneInfo("Asia/Tokyo")
 DEFAULT_MOJI_APP_URL = "https://chokomanakokugomoji-r8ue55i57c64ebtwonumqz.streamlit.app/"
 DEFAULT_ENGLISH_APP_URL = 'https://chokomanaeigojunior-wuyqysc66uknyiyvpdvaw2.streamlit.app/'
 DEFAULT_GEOGRAPHY_APP_URL = "https://chokomanasocialgeography-zcrrjkj2kznmos8j28zae5.streamlit.app/"
+DEFAULT_DOUTOKU_APP_URL = "https://chokomanadoutoku-tx2gs7gftcotqnhuryr9r9.streamlit.app/"
 DEFAULT_SUPABASE_URL = "https://keewulninyoeylgflshb.supabase.co"
 TABLE_NAME = "chokomana_stamps"
 BATCH_SIZE = 400
@@ -404,6 +405,7 @@ def _setting(name: str, default: str = "") -> str:
         "ENGLISH_APP_URL": DEFAULT_ENGLISH_APP_URL,
         "MOJI_APP_URL": DEFAULT_MOJI_APP_URL,
         "GEOGRAPHY_APP_URL": DEFAULT_GEOGRAPHY_APP_URL,
+        "DOUTOKU_APP_URL": DEFAULT_DOUTOKU_APP_URL,
     }.get(name, "")
 
 
