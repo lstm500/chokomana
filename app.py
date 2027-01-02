@@ -3935,7 +3935,9 @@ def render_train_roulette(profile):
 #   マップを開いている間だけ数えていた最初の方式（cm_train_map_sessions / cm_train_map_v1）は使っていない。
 # ・お願い（2027-01-02 追加）：マップの上に「今日のお願い」を1日3件まで出す（困っている人や荷物を、駅から駅へ運ぶ）。
 #   「運ぶ」→ 持っている電車のアイコンから、運ぶ電車を自分で選ぶ（押すとすぐ出発）→ 選んだ電車が大きく出て、路線の上を走る（画面が電車を追いかける）
-#   → お礼の言葉 → 金ニコリン1枚。発車の音は入れていない（オリジナル曲は不採用。実在の発車メロディーは著作権があるので使わない）。
+#   → お礼の言葉 → 金ニコリン1枚。出発のときに、出発駅の発車メロディーを流し、曲が終わるころに着く（音源がある駅と路線だけ。画面の MELODY）。
+#   音源は利用者が購入したもので、非公開の保存先（Storage の cm-train-melodies/v1/名前.mp3）に置く。公開のリポジトリには置かない。
+#   アプリは期限つきのURL（cm_train_melody_urls）を作って画面に渡す。保存先に音源がなければ、音なしで動く。
 #   乗りかえは1回まで（乗りかえ駅で、次の路線の代表の電車に替わる）。
 #   使う路線は、電車ルーレットに電車がある路線だけ（地下鉄は電車がないので使わない）。その路線の電車を持っていない（故障中もふくむ）お願いは
 #   鍵がかかり、「ルーレットへ」を出す（鍵つきは1日1件まで）。
@@ -4236,7 +4238,25 @@ const WISHES=[
 ['{迷子|まいご}の {犬|いぬ}を {飼|か}い{主|ぬし}へ','田端','品川','{犬|いぬ}が {家|いえ}に {帰|かえ}れました。ありがとう'],
 ['{駅弁|えきべん}を {新幹線|しんかんせん}の お{客|きゃく}さんへ','蒲田','東京','おいしい {駅弁|えきべん}が {届|とど}きました。ありがとう'],
 ['{薬|くすり}を お{年寄|としよ}りの {家|いえ}へ','ひばりヶ丘','高田馬場','{薬|くすり}が {届|とど}いて {安心|あんしん}です。ありがとう'],
-['{修学旅行|しゅうがくりょこう}の {生徒|せいと}を {東京駅|とうきょうえき}へ','小平','東京','みんなで {旅行|りょこう}に {行|い}けます。ありがとう']];
+['{修学旅行|しゅうがくりょこう}の {生徒|せいと}を {東京駅|とうきょうえき}へ','小平','東京','みんなで {旅行|りょこう}に {行|い}けます。ありがとう'],
+['{会社員|かいしゃいん}を {大事|だいじ}な {会議|かいぎ}へ','東京','渋谷','{会議|かいぎ}に {間|ま}に{合|あ}いました。ありがとう'],
+['{映画|えいが}を {見|み}る {親子|おやこ}を {映画館|えいがかん}へ','有楽町','池袋','{楽|たの}しい {映画|えいが}を {見|み}られました。ありがとう'],
+['{大学生|だいがくせい}を {新幹線|しんかんせん}の {駅|えき}へ','高田馬場','品川','{新幹線|しんかんせん}に {乗|の}れました。ありがとう'],
+['{工場|こうじょう}の {部品|ぶひん}を お{客|きゃく}さんへ','大崎','上野','{機械|きかい}を {直|なお}せました。ありがとう'],
+['{新聞|しんぶん}を {配達|はいたつ}の お{店|みせ}へ','新橋','蒲田','{朝|あさ}の {新聞|しんぶん}が {届|とど}きました。ありがとう'],
+['{駅員|えきいん}さんを {次|つぎ}の {仕事場|しごとば}へ','東京','赤羽','{仕事|しごと}に {間|ま}に{合|あ}いました。ありがとう'],
+['{博物館|はくぶつかん}の {化石|かせき}を {学校|がっこう}へ','上野','目黒','みんなで {化石|かせき}を {見|み}られました。ありがとう'],
+['{旅行|りょこう}の お{土産|みやげ}を おばあちゃんへ','品川','巣鴨','お{土産|みやげ}を {喜|よろこ}んで くれました。ありがとう'],
+['{劇場|げきじょう}の {衣装|いしょう}を {役者|やくしゃ}さんへ','有楽町','大井町','{舞台|ぶたい}に {間|ま}に{合|あ}いました。ありがとう']];
+// 発車メロディー：出発する駅と路線ごとの音源 [名前, 曲の長さ(秒)]。音源は利用者が購入したもの（駅発車メロディー 山手線 vol.1）で、
+// 非公開の保存先（cm-train-melodies）に置き、期限つきのURL（args.melodies）で再生する。公開のリポジトリには置かない。音源がない駅は音なし。
+const MELODY={'大崎|yamanote':['osaki',12.3],'品川|yamanote':['shinagawa',12.5],'新橋|keihin_tohoku':['shimbashi',10.2],'有楽町|yamanote':['yurakucho',10.6],
+'東京|yamanote':['tokyo',9.5],'東京|keihin_tohoku':['keihin',10.1],'有楽町|keihin_tohoku':['keihin',10.1],'上野|yamanote':['ueno',10.8],'高田馬場|yamanote':['takadanobaba',17.8]};
+let melodies={},player=null;
+function melody(station,line){
+ const m=MELODY[station+'|'+line];return m&&melodies[m[0]]?{url:melodies[m[0]],seconds:m[1]}:null;
+}
+function ready(url){try{const a=new Audio();a.preload='auto';a.src=url;return a}catch(e){return null}}
 // 駅名・路線名のよみ（ふりがなと読み上げに使う）
 const YOMI={'高尾':'たかお','八王子':'はちおうじ','立川':'たちかわ','国分寺':'こくぶんじ','三鷹':'みたか','吉祥寺':'きちじょうじ','荻窪':'おぎくぼ','中野':'なかの','新宿':'しんじゅく','四ツ谷':'よつや','飯田橋':'いいだばし','御茶ノ水':'おちゃのみず','神田':'かんだ','東京':'とうきょう',
 '池袋':'いけぶくろ','高田馬場':'たかだのばば','渋谷':'しぶや','恵比寿':'えびす','目黒':'めぐろ','大崎':'おおさき','品川':'しながわ','浜松町':'はままつちょう','新橋':'しんばし','有楽町':'ゆうらくちょう','秋葉原':'あきはばら','上野':'うえの','日暮里':'にっぽり','西日暮里':'にしにっぽり','田端':'たばた','巣鴨':'すがも',
@@ -4345,6 +4365,7 @@ function showWishes(){
     b.append(img,label);b.setAttribute('aria-label',first.name+' '+series+'で 運ぶ');grid.append(b);
    }
    box.append(line,grid);
+   const tune=melody(w[1],first.key);if(tune&&!(player&&player.tune===tune.url)){player=ready(tune.url);if(player)player.tune=tune.url}
   }
   if(hidden)box.append(btn('sub more','ほかの'+DENSHA+'も <ruby>見<rt>み</rt></ruby>る（あと'+hidden+'<ruby>本<rt>ほん</rt></ruby>）',()=>{wishAll=true;showWishes()}));
   box.append(btn('sub back','<ruby>戻<rt>もど</rt></ruby>る',()=>{wishStage='list';showWishes()}));
@@ -4404,7 +4425,10 @@ function depart(route,car){
  const put=(x,y,bob)=>{train.setAttribute('transform','translate('+x.toFixed(1)+','+(y-LIFT+bob).toFixed(1)+')');camera(x,y)};
  const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
  try{speechSynthesis.cancel()}catch(e){}
- const HOLD=700,RUN=still?0:Math.min(8000,Math.max(3600,total*16)),began=performance.now();
+ // 出発駅の発車メロディーを流す（音源がある駅と路線だけ）。電車は、曲が終わるころに着く速さで走る。
+ const tune=still?null:melody(w[1],first.key);let sound=null;
+ if(tune){sound=player&&player.tune===tune.url?player:ready(tune.url);try{sound.currentTime=0;const playing=sound.play();if(playing&&playing.catch)playing.catch(()=>{})}catch(e){}}
+ const HOLD=700,RUN=still?0:Math.max(tune?tune.seconds*1000-HOLD:0,Math.min(8000,Math.max(3600,total*16))),began=performance.now();
  let legNow=0,puff=0,over=false;
  const finish=()=>{
   if(over)return;over=true;
@@ -4459,7 +4483,7 @@ addEventListener('message',event=>{
  started=true;sid=String(args.sid||'');owned=args.owned||{};broken=args.broken||{};
  work=Number(args.work_seconds)||0;asOf=Number(args.as_of)||Date.now()/1000;working=0;
  for(const key in owned)working+=Number(owned[key])||0;
- fleet=args.trains||{};wishSeed=Number(args.wish_seed)||0;wishDone=new Set((args.wish_done||[]).map(Number));wishGold=Number(args.wish_gold)||0;wishStage='list';wishOpen=-1;
+ fleet=args.trains||{};melodies=args.melodies||{};wishSeed=Number(args.wish_seed)||0;wishDone=new Set((args.wish_done||[]).map(Number));wishGold=Number(args.wish_gold)||0;wishStage='list';wishOpen=-1;
  build();showNews(args.added_today||{},Number(args.news_until)||0);showIncidents();showWishes();show();place();resize();
 });
 new ResizeObserver(resize).observe(document.body);
@@ -4510,6 +4534,31 @@ def cm_train_map_owned(collection, fleet=None):
     return owned, broken
 
 
+CM_TRAIN_MELODIES = ('osaki', 'shinagawa', 'shimbashi', 'yurakucho', 'tokyo', 'keihin', 'ueno', 'takadanobaba')
+
+
+def cm_train_melody_urls():
+    """発車メロディーの音源（非公開の保存先 cm-train-melodies）を再生するための、期限つきのURL {名前: URL}。
+    12時間ごとに作り直す（URLの期限は24時間）。保存先に音源がない・作れないときは空（音なし）で、1時間は作り直さない。"""
+    cached = st.session_state.get('cm_train_melody_urls')
+    if cached and cached['until'] > time.time():
+        return cached['urls']
+    urls = {}
+    try:
+        url, key = cm_service_config()
+        rows = cm_api_request(url, 'POST', '/storage/v1/object/sign/cm-train-melodies', key=key, timeout=6,
+                              payload={'expiresIn': 86400, 'paths': [f'v1/{name}.mp3' for name in CM_TRAIN_MELODIES]})
+        for row in rows if isinstance(rows, list) else []:
+            name = str(row.get('path') or '')[3:-4]
+            signed = row.get('signedURL') or row.get('signedUrl')
+            if name in CM_TRAIN_MELODIES and isinstance(signed, str) and signed.startswith('/') and not row.get('error'):
+                urls[name] = url.rstrip('/') + '/storage/v1' + signed
+    except Exception as exc:
+        cm_diag_record('operation', 'cm_train_melody_urls', status='error', error=exc)
+    st.session_state['cm_train_melody_urls'] = {'urls': urls, 'until': time.time() + (12 * 3600 if urls else 3600)}
+    return urls
+
+
 def cm_train_map_fleet(collection, fleet=None):
     """路線ごとの、走れる電車（故障していないもの）の [車両キー, 形式名] の列。お願いで運ぶ電車を選ぶのに使う。"""
     rows = {}
@@ -4539,7 +4588,7 @@ def render_train_map(profile):
             jst_now = datetime.now(timezone(timedelta(hours=9)))
             midnight = (jst_now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
             state = {'profile': profile, 'sid': secrets.token_urlsafe(12), 'owned': owned, 'broken': broken,
-                     'trains': cm_train_map_fleet(overview.get('collection'), fleet),
+                     'trains': cm_train_map_fleet(overview.get('collection'), fleet), 'melodies': cm_train_melody_urls(),
                      'added_today': added, 'news_until': midnight.timestamp(),
                      'work_seconds': safe_int(fleet.get('work_seconds')), 'as_of': float(fleet.get('as_of') or time.time()),
                      # おねがい：今日どれを出すかを決める種（学習者と日付で決まる）、今日かなえた番号、これまでにかなえた数（＝金ニコリン）
@@ -4560,7 +4609,7 @@ def render_train_map(profile):
     event = cm_train_map_component()(
         sid=state['sid'], owned=state['owned'], broken=state['broken'], work_seconds=state['work_seconds'], as_of=state['as_of'],
         added_today=state['added_today'], news_until=state['news_until'],
-        wish_seed=state['wish_seed'], wish_done=state['wish_done'], wish_gold=state['wish_gold'], trains=state['trains'],
+        wish_seed=state['wish_seed'], wish_done=state['wish_done'], wish_gold=state['wish_gold'], trains=state['trains'], melodies=state['melodies'],
         key='cm_train_map_' + state['sid'], default=None)
     # おねがいを かなえたとき：記録する（画面はそのまま。金ニコリンは画面がもう足している）。
     wish = event.get('wish') if isinstance(event, dict) else None
