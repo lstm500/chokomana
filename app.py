@@ -4276,7 +4276,7 @@ let fleet={};   // 路線ごとの、走れる電車 [[車両キー, 形式名]�
 let wishSeed=0,wishDone=new Set(),wishGold=0,wishStage='list',wishOpen=-1,wishRoutes=[],wishCar='',wishAll=false;
 const picture=key=>'icons/'+key.replace('/','__')+'.webp';
 const cars=line=>(fleet[line]&&fleet[line].length)?fleet[line]:[];
-function say(text){try{if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='ja-JP';u.rate=.95;speechSynthesis.speak(u)}catch(e){}}
+function say(text){try{if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='ja-JP';u.rate=1.4;speechSynthesis.speak(u)}catch(e){}}
 // 路線の上で、駅aから駅bまでに通る駅（環状の路線は近いほう）
 function along(path,loop,a,b){
  const i=path.indexOf(a),j=path.indexOf(b);if(i<0||j<0||i===j)return null;
