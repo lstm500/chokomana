@@ -3935,7 +3935,7 @@ def render_train_roulette(profile):
 #   マップを開いている間だけ数えていた最初の方式（cm_train_map_sessions / cm_train_map_v1）は使っていない。
 # ・お願い（2027-01-02 追加）：マップの上に「今日のお願い」を1日3件まで出す（困っている人や荷物を、駅から駅へ運ぶ）。
 #   「運ぶ」→ 持っている電車のアイコンから、運ぶ電車を自分で選ぶ（押すとすぐ出発）→ 選んだ電車が大きく出て、路線の上を走る（画面が電車を追いかける）
-#   → お礼の言葉 → 金ニコリン1枚。出発のときに、出発駅の発車メロディーを流し、曲が終わるころに着く（音源がある駅と路線だけ。画面の MELODY）。
+#   → お礼の言葉 → 金ニコリン1枚。出発のときに、出発駅の発車メロディーを流し、曲が終わるころに着く（画面の MELODY。ない駅・路線は同じアルバムの曲を割り当てる）。
 #   音源は利用者が購入したもので、非公開の保存先（Storage の cm-train-melodies/v1/名前.mp3）に置く。公開のリポジトリには置かない。
 #   アプリは期限つきのURL（cm_train_melody_urls）を作って画面に渡す。保存先に音源がなければ、音なしで動く。
 #   乗りかえは1回まで（乗りかえ駅で、次の路線の代表の電車に替わる）。
@@ -4249,12 +4249,17 @@ const WISHES=[
 ['{旅行|りょこう}の お{土産|みやげ}を おばあちゃんへ','品川','巣鴨','お{土産|みやげ}を {喜|よろこ}んで くれました。ありがとう'],
 ['{劇場|げきじょう}の {衣装|いしょう}を {役者|やくしゃ}さんへ','有楽町','大井町','{舞台|ぶたい}に {間|ま}に{合|あ}いました。ありがとう']];
 // 発車メロディー：出発する駅と路線ごとの音源 [名前, 曲の長さ(秒)]。音源は利用者が購入したもの（駅発車メロディー 山手線 vol.1）で、
-// 非公開の保存先（cm-train-melodies）に置き、期限つきのURL（args.melodies）で再生する。公開のリポジトリには置かない。音源がない駅は音なし。
+// 非公開の保存先（cm-train-melodies）に置き、期限つきのURL（args.melodies）で再生する。公開のリポジトリには置かない。音源がない駅・路線は、同じアルバムの曲を割り当てて流す（MELODY_ANY）。
 const MELODY={'大崎|yamanote':['osaki',12.3],'品川|yamanote':['shinagawa',12.5],'新橋|keihin_tohoku':['shimbashi',10.2],'有楽町|yamanote':['yurakucho',10.6],
 '東京|yamanote':['tokyo',9.5],'東京|keihin_tohoku':['keihin',10.1],'有楽町|keihin_tohoku':['keihin',10.1],'上野|yamanote':['ueno',10.8],'高田馬場|yamanote':['takadanobaba',17.8]};
 let melodies={},player=null;
+// 上にない駅・路線は、同じアルバムの曲（いろいろな駅で使われている7曲）から、駅と路線ごとに決まった1曲を流す。
+// その駅で実際に使われている曲とは限らない。高田馬場だけの曲（鉄腕アトム）は、ほかの駅には使わない。
+const MELODY_ANY=[['osaki',12.3],['shinagawa',12.5],['shimbashi',10.2],['yurakucho',10.6],['tokyo',9.5],['keihin',10.1],['ueno',10.8]];
 function melody(station,line){
- const m=MELODY[station+'|'+line];return m&&melodies[m[0]]?{url:melodies[m[0]],seconds:m[1]}:null;
+ let m=MELODY[station+'|'+line];
+ if(!m){let h=5;for(const ch of station+'|'+line)h=(Math.imul(h,33)+ch.codePointAt(0))>>>0;m=MELODY_ANY[h%MELODY_ANY.length]}
+ return melodies[m[0]]?{url:melodies[m[0]],seconds:m[1]}:null;
 }
 function ready(url){try{const a=new Audio();a.preload='auto';a.src=url;return a}catch(e){return null}}
 // 駅名・路線名のよみ（ふりがなと読み上げに使う）
