@@ -4366,7 +4366,7 @@ def _make_launch_link(app: dict) -> str:
     link = cm_launch_url(app["url"], code)
     st.session_state[cache_key] = {
         "profile": profile, "url": app["url"], "link": link,
-        "expiry": now + timedelta(seconds=CM_TICKET_SECONDS),
+        "expiry": now + timedelta(seconds=CM_TICKET_SECONDS),  # 画面に置くリンクの作り直しは、これまでどおり15分ごと
     }
     return link
 
@@ -4392,9 +4392,9 @@ def cm_prepare_launch_links(apps):
             links[source] = cache['link']
             continue
         code = secrets.token_urlsafe(32)
-        expiry = now+timedelta(seconds=CM_TICKET_SECONDS)
+        expiry = now+timedelta(seconds=CM_TICKET_SECONDS)  # 画面に置くリンクの作り直しは15分ごと。リンク自体はその日の終わりまで使える。
         payload.append({'ticket_hash':hashlib.sha256(code.encode()).hexdigest(),
-            'profile_id':profile,'source_app':source,'expires_at':expiry.isoformat()})
+            'profile_id':profile,'source_app':source,'expires_at':(now+cm_ticket_life(now)).isoformat()})
         pending[source] = {'profile':profile,'url':app['url'],
             'link':cm_launch_url(app['url'],code),'expiry':expiry}
     if payload:
@@ -5694,6 +5694,15 @@ CM_SOURCE_KEYS = ('kotoba','soroban','geometry','english','moji','reading','geog
 CM_TICKET_SECONDS = 900
 
 
+def cm_ticket_life(now=None):
+    """起動リンクの有効時間。その日（日本時間）の終わりまで。日付が変わる直前でも15分は使える。
+    （前は15分で、画面を開いたままにしてから押すと期限切れになり、単元が開かず記録も送られなかった。）"""
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(timezone(timedelta(hours=9)))
+    midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(midnight - local, timedelta(seconds=CM_TICKET_SECONDS))
+
+
 def cm_secret(name, default=''):
     try: value = st.secrets.get(name)
     except Exception: value = None
@@ -6555,7 +6564,7 @@ def cm_issue_ticket(profile,source):
     raw=secrets.token_urlsafe(32)
     url,key=cm_service_config()
     data={'ticket_hash':hashlib.sha256(raw.encode('utf-8')).hexdigest(),'profile_id':profile,
-          'source_app':source,'expires_at':(datetime.now(timezone.utc)+timedelta(seconds=CM_TICKET_SECONDS)).isoformat()}
+          'source_app':source,'expires_at':(datetime.now(timezone.utc)+cm_ticket_life()).isoformat()}
     cm_api_request(url,'POST','/rest/v1/chokomana_launch_tickets',key=key,payload=data,prefer='return=minimal')
     return raw
 
@@ -8030,7 +8039,7 @@ def cm_plan_launch_links(items, apps, *, bets=None, stakes=None):
                 modes=item.get('mode_options') or ['challenge']
                 mode='review' if modes == ['review'] else 'challenge' if 'challenge' in modes else 'learn'
                 payload.append({'ticket_hash':hashlib.sha256(code.encode()).hexdigest(),'profile_id':profile,
-                    'source_app':item['source_app'],'expires_at':expiry.isoformat(), 'plan_item_id':item['plan_item_id'],
+                    'source_app':item['source_app'],'expires_at':(now+cm_ticket_life(now)).isoformat(), 'plan_item_id':item['plan_item_id'],
                     'menu_id':item['menu_id'],'content_version':item['content_version'],'launch_mode':mode,
                     **({} if stake is None else {flag:flag==CM_BET_TICKET_FLAG[stake] for flag in flags})})
                 link=None
