@@ -3933,12 +3933,16 @@ def render_train_roulette(profile):
 #   画面は、受け取った時間に「走っている本数 × たった時間」を足して表示するだけで、保存はしない（通信は開くときの1回）。
 #   「運んだ人」は、1両が1か月で100万人の割合。駅に着いたときの「+○人」も同じ割合で出す。
 #   マップを開いている間だけ数えていた最初の方式（cm_train_map_sessions / cm_train_map_v1）は使っていない。
-# ・おねがい（2027-01-02 追加）：マップの上に「きょうの おねがい」を1日3件まで出す（こまっている人を、駅から駅へ運ぶ）。
-#   「はこぶ」→ どの電車で運ぶかを選ぶ（持っている路線だけ選べる。乗りかえは1回まで）→ 地図の上を運ぶ → お礼の言葉 → 金ニコリン1枚。
-#   その路線の電車を持っていない（故障中もふくむ）おねがいは鍵がかかり、「ルーレットへ いく」を出す（鍵つきは1日1件まで）。
-#   おねがいの中身は画面の WISHES（番号＝並び順。途中に足したり消したりすると、その日の分がずれるので、足すときは最後に）。
+# ・お願い（2027-01-02 追加）：マップの上に「今日のお願い」を1日3件まで出す（困っている人や荷物を、駅から駅へ運ぶ）。
+#   「運ぶ」→ 持っている電車のアイコンから、運ぶ電車を自分で選ぶ（押すとすぐ出発）→ 選んだ電車が大きく出て、路線の上を走る（画面が電車を追いかける）
+#   → お礼の言葉 → 金ニコリン1枚。乗りかえは1回まで（乗りかえ駅で、次の路線の代表の電車に替わる）。
+#   使う路線は、電車ルーレットに電車がある路線だけ（地下鉄は電車がないので使わない）。その路線の電車を持っていない（故障中もふくむ）お願いは
+#   鍵がかかり、「ルーレットへ」を出す（鍵つきは1日1件まで）。
+#   お願いの中身は画面の WISHES（番号＝並び順。途中に足したり消したりすると、その日の分がずれるので、足すときは最後に）。
 #   どれを出すかは、学習者と日付から決まる種（wish_seed）で画面が選ぶ。かなえた記録は cm_train_wishes（cm_train_wish_done_v1 で保存、1日3件まで）。
 #   今日かなえた番号と合計は cm_train_fleet_v1 の wishes_today・wishes_total で届く（通信は増えない）。金ニコリン＝ランクアップ分＋かなえた合計。
+#   電車の絵は、部品のフォルダの icons/ に1枚ずつ置く（cm_train_map_component）。画面は、選ぶときに必要な絵だけを読む。
+# ・文字の決まり（2027-01-02）：無理にひらがなにしない。常用漢字は漢字で書き、ふりがなを付ける（ちょこまな全体で共通）。駅名・路線名のよみは画面の YOMI。
 # ・路線と駅の位置は画面（CM_TRAIN_MAP_FRONTEND）の LINES と ST。路線のキーは電車ルーレットの路線（車両キーの「/」の前）と同じ。
 CM_TRAIN_MAP_FRONTEND = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 html,body{margin:0;padding:0;background:transparent;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans JP',sans-serif;color:#24344e}
@@ -3952,30 +3956,33 @@ ruby rt{font-size:.5em}
 .incident{margin:0 0 8px;padding:8px 10px;border:1px solid #e9b4b4;border-radius:12px;background:#fdeeee;color:#8a1a1a}
 .incident b{display:block;font-size:13px;line-height:2}
 .incident button{display:block;width:100%;min-height:44px;margin-top:4px;padding:4px 8px;border:1px solid #e9b4b4;border-radius:9px;background:#fff;color:#8a1a1a;font-size:15px;font-weight:700;line-height:1.9;text-align:left;cursor:pointer}
-.wish{margin:0 0 8px;padding:8px 10px;border:1px solid #efcfa6;border-radius:12px;background:#fff8ee;color:#24344e}
-.wish h2{margin:0 0 4px;font-size:16px;line-height:2}.wish h2 small{margin-left:8px;font-size:13px;color:#68778a}
-.wish .card{display:grid;grid-template-columns:30px minmax(0,1fr) auto;column-gap:8px;align-items:center;margin-top:6px;padding:8px;border:1px solid #e0e7ee;border-radius:11px;background:#fff;font-size:15px;line-height:1.9}
-.wish .card.locked{background:#fdf1e6;border-color:#efcfa6}.wish .card.done{background:#eaf6ef;border-color:#b9d6c8}
-.wish .no{width:30px;height:30px;border-radius:50%;background:#c2410c;color:#fff;font-weight:800;text-align:center;line-height:30px}
-.wish .card.done .no{background:#17764c}
-.wish .card b{display:block;font-size:13px;color:#68778a}.wish .card .why{grid-column:1/-1;margin-top:4px;font-size:13.5px;font-weight:700;color:#8a3a0b}
-.wish button{min-height:46px;padding:4px 14px;border:1px solid #17764c;border-radius:23px;background:#17764c;color:#fff;font-size:15px;font-weight:800;cursor:pointer}
-.wish button.sub{background:#fff;color:#17764c}.wish button.say{min-width:46px;padding:0;border-color:#b9c4bf;background:#fff;color:#24344e;font-size:19px}
-.wish .who{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center;font-size:16px;font-weight:700;line-height:1.9}
-.wish .who b{display:block;font-size:13px;color:#68778a}
-.wish .opt{display:grid;grid-template-columns:12px minmax(0,1fr) auto;column-gap:8px;align-items:center;width:100%;margin-top:6px;padding:8px;border:2px solid #e0e7ee;border-radius:12px;background:#fff;color:#24344e;text-align:left;font-size:15px;line-height:1.8}
-.wish .opt i{width:12px;height:38px;border-radius:6px}.wish .opt b{display:block;font-size:13px;color:#68778a}
-.wish .opt[aria-pressed=true]{border-color:#17764c}.wish .opt[aria-pressed=true] u::after{content:'✔';font-size:20px;color:#17764c}.wish .opt u{text-decoration:none}
-.wish .opt:disabled{background:#fdf1e6;border-color:#efcfa6;cursor:default}.wish .opt:disabled b{color:#8a3a0b}
-.wish .go{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;margin-top:8px}
-.wish .thanks{text-align:center}.wish .thanks strong{display:block;font-size:22px;line-height:2}
-.wish .letter{margin:6px 0;padding:8px 10px;border:1px solid #e0e7ee;border-radius:11px;background:#fff;text-align:left;font-size:16px;font-weight:700;line-height:1.9}
-.wish .prize{margin:6px 0;padding:8px;border:1px solid #d8a93a;border-radius:11px;background:#fff3c4;font-size:16px;font-weight:800;line-height:1.9}
-.wish .bar{height:12px;margin:4px 0 8px;border-radius:6px;background:#e0e7ee;overflow:hidden}.wish .bar span{display:block;height:100%;background:#17764c}
-.wish .thanks>button{width:100%}.wish p{margin:4px 0;font-size:14px;line-height:1.9}
+.wish{margin:0 0 8px;padding:8px;border:1px solid #e0e7ee;border-radius:14px;background:#fff;color:#24344e}
+.wish h2{margin:0 2px 2px;font-size:16px;line-height:2.1}.wish h2 small{margin-left:8px;font-size:13px;font-weight:600;color:#68778a}
+.wish .card{display:grid;grid-template-columns:28px minmax(0,1fr) auto;column-gap:8px;align-items:center;padding:7px 2px;border-top:1px solid #edf1f4;font-size:15px;font-weight:700;line-height:2}
+.wish .no{width:28px;height:28px;border-radius:50%;background:#c2410c;color:#fff;font-size:14px;font-weight:800;text-align:center;line-height:28px}
+.wish .card.done .no{background:#eaf6ef}.wish .card.done{color:#68778a}
+.wish .card b,.wish .head b{display:block;font-size:12.5px;font-weight:600;line-height:2;color:#68778a}.wish .card b u{text-decoration:none;color:#8a3a0b}
+.wish button{min-height:44px;padding:2px 16px;border:1px solid #17764c;border-radius:22px;background:#17764c;color:#fff;font-size:15px;font-weight:800;cursor:pointer}
+.wish button.sub{background:#fff;color:#17764c}.wish button.say{min-width:44px;padding:0;border-color:#cfd8d4;background:#fff;color:#24344e;font-size:18px}
+.wish .head{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center;padding:0 2px;font-size:16px;font-weight:800;line-height:2}
+.wish .line{display:flex;align-items:center;gap:6px;margin:8px 2px 4px;font-size:14px;font-weight:800;line-height:2}.wish .line i{flex:0 0 12px;height:12px;border-radius:50%}
+.wish .line small{font-size:12.5px;font-weight:600;color:#68778a}
+.wish .cars{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.wish .car{min-height:0;padding:4px 2px;border:2px solid #e0e7ee;border-radius:12px;background:#fff;color:#24344e;font-size:11px;font-weight:700;line-height:1.5;overflow:hidden}
+.wish .car img{display:block;width:100%;aspect-ratio:1;border-radius:9px;object-fit:cover;background:#eef2f1}.wish .car span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wish .car:active{border-color:#17764c;transform:scale(.96)}
+.wish .more,.wish .back{width:100%;margin-top:8px}
+.wish .stage{display:block;width:100%;height:auto;margin-top:4px;border-radius:12px;background:#f3f8f5}
+.stage .rail{fill:none;stroke:#dbe4e0;stroke-linecap:round;stroke-linejoin:round}.stage .case{fill:none;stroke:#fff;stroke-linecap:round;stroke-linejoin:round}
+.stage .leg{fill:none;stroke-linecap:round;stroke-linejoin:round}.stage .stop{fill:#fff;stroke:#24344e}
+.stage .name{font-weight:800;fill:#24344e;paint-order:stroke;stroke:#f3f8f5;stroke-linejoin:round}.stage .flag{font-weight:800;fill:#fff}
+.stage .ring{fill:#fff;stroke:#24344e}.stage .shout{font-weight:900;fill:#c2410c;paint-order:stroke;stroke:#fff;stroke-linejoin:round}
+.wish .thanks{text-align:center}.wish .thanks strong{display:block;font-size:21px;line-height:2}
+.wish .thanks img{width:96px;height:96px;border-radius:50%;object-fit:cover;border:3px solid #17764c;background:#eef2f1}
+.wish .letter{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center;margin:6px 0;padding:6px 10px;border-radius:11px;background:#f3f8f5;text-align:left;font-size:15px;font-weight:700;line-height:2}
+.wish .prize{margin:6px 0;padding:6px;border:1px solid #d8a93a;border-radius:11px;background:#fff3c4;font-size:15px;font-weight:800;line-height:2}
+.wish .thanks>button{width:100%}
 .mark circle{fill:#c2410c;stroke:#fff;stroke-width:2.5}.mark text{font-size:14px;font-weight:800;fill:#fff}.wide .mark text{font-size:20px}
-.trip .case{fill:none;stroke:#fff;stroke-width:13;stroke-linecap:round;stroke-linejoin:round}.trip .leg{fill:none;stroke-width:8;stroke-linecap:round;stroke-linejoin:round}
-.trip .rider{fill:#fff3c4;stroke:#24344e;stroke-width:2.5}.trip text{font-size:17px}.wide .trip text{font-size:26px}
 .score .niko.gold{background:#fff3c4;border-color:#d8a93a}.score .niko.silver{background:#eef1f4;border-color:#aab4bd}.score .niko.bronze{background:#f7e3d3;border-color:#c98a5b}
 .score .niko strong::before{content:'😊 ';font-size:15px}
 .score small{display:block;font-size:11px;line-height:1.6;color:#68778a}
@@ -4021,7 +4028,7 @@ ruby rt{font-size:.5em}
 <svg id="map" viewBox="440 100 470 520" role="img" aria-label="東京の路線図"></svg>
 <p class="rule"><ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>は、ぜんぶ <ruby>走<rt>はし</rt></ruby>っています。<b><ruby>本数<rt>ほんすう</rt></ruby>が <ruby>多<rt>おお</rt></ruby>い <ruby>路線<rt>ろせん</rt></ruby>ほど、😊ニコリンが たくさん もらえます。</b></p>
 <ul class="lines" id="lines"></ul>
-<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>は、マップを <ruby>閉<rt>と</rt></ruby>じている<ruby>間<rt>あいだ</rt></ruby>も <ruby>走<rt>はし</rt></ruby>っています。<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>ると、<ruby>銅<rt>どう</rt></ruby>ニコリンが もらえます。たまに <ruby>銀<rt>ぎん</rt></ruby>ニコリンが <ruby>出<rt>で</rt></ruby>ます。<ruby>銅<rt>どう</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>銀<rt>ぎん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>、<ruby>銀<rt>ぎん</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>金<rt>きん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>に ランクアップします。<ruby>電車<rt>でんしゃ</rt></ruby>1<ruby>本<rt>ぽん</rt></ruby>が 1か<ruby>月<rt>げつ</rt></ruby> <ruby>走<rt>はし</rt></ruby>ると、<ruby>金<rt>きん</rt></ruby>ニコリン <ruby>約<rt>やく</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>ぶんです。<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>は、なおすまで <ruby>増<rt>ふ</rt></ruby>えません。「きょうの おねがい」を かなえると、<ruby>金<rt>きん</rt></ruby>ニコリンが 1<ruby>枚<rt>まい</rt></ruby> もらえます。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。「×3」は、その<ruby>路線<rt>ろせん</rt></ruby>で <ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>が 3<ruby>本<rt>ぼん</rt></ruby> <ruby>走<rt>はし</rt></ruby>っている、という<ruby>意味<rt>いみ</rt></ruby>です。3<ruby>本<rt>ぼん</rt></ruby>なら、ニコリンも 3<ruby>倍<rt>ばい</rt></ruby>の <ruby>速<rt>はや</rt></ruby>さで <ruby>増<rt>ふ</rt></ruby>えます。</p>
+<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>は、マップを <ruby>閉<rt>と</rt></ruby>じている<ruby>間<rt>あいだ</rt></ruby>も <ruby>走<rt>はし</rt></ruby>っています。<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>ると、<ruby>銅<rt>どう</rt></ruby>ニコリンが もらえます。たまに <ruby>銀<rt>ぎん</rt></ruby>ニコリンが <ruby>出<rt>で</rt></ruby>ます。<ruby>銅<rt>どう</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>銀<rt>ぎん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>、<ruby>銀<rt>ぎん</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>金<rt>きん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>に ランクアップします。<ruby>電車<rt>でんしゃ</rt></ruby>1<ruby>本<rt>ぽん</rt></ruby>が 1か<ruby>月<rt>げつ</rt></ruby> <ruby>走<rt>はし</rt></ruby>ると、<ruby>金<rt>きん</rt></ruby>ニコリン <ruby>約<rt>やく</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>ぶんです。<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>は、なおすまで <ruby>増<rt>ふ</rt></ruby>えません。「<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い」を かなえると、<ruby>金<rt>きん</rt></ruby>ニコリンが 1<ruby>枚<rt>まい</rt></ruby> もらえます。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。「×3」は、その<ruby>路線<rt>ろせん</rt></ruby>で <ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>が 3<ruby>本<rt>ぼん</rt></ruby> <ruby>走<rt>はし</rt></ruby>っている、という<ruby>意味<rt>いみ</rt></ruby>です。3<ruby>本<rt>ぼん</rt></ruby>なら、ニコリンも 3<ruby>倍<rt>ばい</rt></ruby>の <ruby>速<rt>はや</rt></ruby>さで <ruby>増<rt>ふ</rt></ruby>えます。</p>
 <script>
 'use strict';
 const ICONS=/*ICONS*/{}/*END*/;
@@ -4129,7 +4136,7 @@ function build(){
   const at=LABEL[s]||'r';if(at==='n')continue;
   names.append(el('text',{x:ST[s][0]+(at==='l'?-8:at==='b'?0:8),y:ST[s][1]+(at==='b'?17:-7),'text-anchor':at==='l'?'end':at==='b'?'middle':'start',class:'st-name'+(ST[s][2]?'':' minor')},s));
  }
- map.append(track,stations,names,el('g',{id:'trip',class:'trip'}),layer,el('g',{id:'marks'}),el('g',{id:'pops'}));
+ map.append(track,stations,names,layer,el('g',{id:'marks'}),el('g',{id:'pops'}));
  build.active=active;
  const list=document.getElementById('lines');list.replaceChildren();let running=0,stopped=0;
  for(const [key,name,color] of LINES){
@@ -4199,40 +4206,52 @@ function show(){
  if(drops>=0&&lucky>drops){const note=document.getElementById('lucky');note.hidden=false;clearTimeout(show.timer);show.timer=setTimeout(()=>{note.hidden=true;resize()},6000);resize()}
  drops=lucky;
 }
-// ---- おねがい：こまっている人を、持っている電車で運ぶ。かなえると金ニコリン1枚（1日3件まで）。
-// 文の {漢字|よみ} は、画面ではふりがな、読み上げではよみになる。[だれ, おねがい, 乗る駅, 降りる駅, お礼]
+// ---- お願い：困っている人や荷物を、持っている電車で運ぶ。かなえると金ニコリン1枚（1日3件まで）。
+// 文の {漢字|よみ} は、画面ではふりがな、読み上げではよみになる。常用漢字は漢字で書き、ふりがなを付ける。[お願い, 乗る駅, 降りる駅, お礼]
 // 番号は並び順。途中に足したり消したりしない（足すときは最後に）。
 const WISHES=[
-['おばあちゃん','まごに {会|あ}いに いきたい','上野','新宿','まごに {会|あ}えました。はこんで くれて ありがとう'],
-['サッカーの {男|おとこ}の{子|こ}','しあいに まにあいたい','渋谷','吉祥寺','しあいに まにあったよ。ありがとう'],
-['おいしゃさん','びょういんへ いそいで いきたい','東京','立川','かんじゃさんを みる ことが できました。ありがとう'],
-['パンやさん','やきたての パンを とどけたい','池袋','銀座','あたたかい うちに とどきました。ありがとう'],
-['{小学生|しょうがくせい}','えんそくで どうぶつえんへ いきたい','品川','上野','パンダに {会|あ}えたよ。ありがとう'],
-['おとうさん','かぞくの まつ いえに かえりたい','東京','八王子','みんなで ばんごはんを たべられます。ありがとう'],
-['はなやさん','けっこんしきの {花|はな}を とどけたい','北千住','表参道','きれいな {花|はな}で おいわい できました。ありがとう'],
-['えきいんさん','わすれものの かさを とどけたい','新宿','小岩','もちぬしに かさを かえせました。ありがとう'],
-['りょこうの かぞく','ひこうきに のりに いきたい','赤羽','蒲田','ひこうきに まにあいました。ありがとう'],
-['だいくさん','こわれた いえを なおしに いきたい','錦糸町','三鷹','いえを なおせました。ありがとう'],
-['ピアノの {先生|せんせい}','はっぴょうかいに いきたい','清瀬','池袋','みんなの えんそうを きけました。ありがとう'],
-['おすしやさん','しんせんな さかなを かいに いきたい','池袋','豊洲','おいしい おすしが つくれます。ありがとう'],
-['かんごしさん','よるの しごとに いきたい','中野','大手町','かんじゃさんの そばに いられます。ありがとう'],
-['がくせい','しけんに まにあいたい','代々木上原','大手町','しけんを うけられました。ありがとう'],
-['やきゅうの チーム','しあいの きゅうじょうへ いきたい','渋谷','後楽園','みんなで しあいが できました。ありがとう'],
-['おじいちゃん','おはかまいりに いきたい','巣鴨','高尾','ごせんぞさまに てを あわせられました。ありがとう'],
-['えかきさん','びじゅつかんへ {絵|え}を はこびたい','六本木','上野','みんなに {絵|え}を みて もらえます。ありがとう'],
-['しょうぼうしさん','くんれんに いきたい','大崎','赤羽','まちを まもる れんしゅうが できました。ありがとう'],
-['まいごの {子|こ}','おかあさんの ところへ かえりたい','押上','渋谷','おかあさんに {会|あ}えたよ。ありがとう'],
-['ゆうびんやさん','たいせつな てがみを とどけたい','東村山','新宿','てがみを とどけられました。ありがとう'],
-['コックさん','レストランの しごとに いきたい','目黒','王子','おきゃくさんに ごはんを だせました。ありがとう'],
-['としょかんの {人|ひと}','あたらしい {本|ほん}を とどけたい','成増','渋谷','みんなが {本|ほん}を よめます。ありがとう'],
-['にんぎょうげきの {人|ひと}','ようちえんへ げきを みせに いきたい','荻窪','東京','こどもたちが わらって くれました。ありがとう'],
-['やおやさん','とれたての やさいを とどけたい','葛西','中野','しんせんな やさいが とどきました。ありがとう'],
-['かしゅ','コンサートに いきたい','西大井','新宿','みんなに うたを とどけられました。ありがとう'],
-['けいさつかん','まいごの {犬|いぬ}を かいぬしに かえしたい','田端','品川','{犬|いぬ}が いえに かえれました。ありがとう']];
-const WISH_MAX=3;
+['おばあちゃんを {孫|まご}の もとへ','上野','新宿','{孫|まご}に {会|あ}えました。{運|はこ}んで くれて ありがとう'],
+['サッカー{選手|せんしゅ}を {試合|しあい}へ','渋谷','吉祥寺','{試合|しあい}に {間|ま}に{合|あ}ったよ。ありがとう'],
+['お{医者|いしゃ}さんを {病院|びょういん}へ','東京','立川','{患者|かんじゃ}さんを {診|み}る ことが できました。ありがとう'],
+['{焼|や}きたての パンを お{店|みせ}へ','池袋','有楽町','{温|あたた}かい うちに {届|とど}きました。ありがとう'],
+['{小学生|しょうがくせい}を {動物園|どうぶつえん}へ','品川','上野','パンダに {会|あ}えたよ。ありがとう'],
+['お{父|とう}さんを {家族|かぞく}の もとへ','東京','八王子','みんなで {晩|ばん}ご{飯|はん}を {食|た}べられます。ありがとう'],
+['お{祝|いわ}いの {花|はな}を {結婚式|けっこんしき}へ','日暮里','恵比寿','きれいな {花|はな}で お{祝|いわ}い できました。ありがとう'],
+['{忘|わす}れ{物|もの}の {傘|かさ}を {持|も}ち{主|ぬし}へ','新宿','小岩','{傘|かさ}が {戻|もど}って きました。ありがとう'],
+['{旅行|りょこう}の {家族|かぞく}を {空港|くうこう}の {近|ちか}くへ','赤羽','蒲田','{飛行機|ひこうき}に {間|ま}に{合|あ}いました。ありがとう'],
+['{大工|だいく}さんを {壊|こわ}れた {家|いえ}へ','錦糸町','三鷹','{家|いえ}を {直|なお}せました。ありがとう'],
+['ピアノの {先生|せんせい}を {発表会|はっぴょうかい}へ','清瀬','池袋','みんなの {演奏|えんそう}を {聞|き}けました。ありがとう'],
+['{看護師|かんごし}さんを {夜|よる}の {仕事|しごと}へ','中野','御茶ノ水','{患者|かんじゃ}さんの そばに いられます。ありがとう'],
+['{学生|がくせい}を {試験|しけん}へ','高尾','四ツ谷','{試験|しけん}を {受|う}けられました。ありがとう'],
+['{野球|やきゅう}チームを {球場|きゅうじょう}へ','立川','飯田橋','みんなで {試合|しあい}が できました。ありがとう'],
+['おじいちゃんを お{墓参|はかまい}りへ','巣鴨','高尾','ご{先祖|せんぞ}さまに {手|て}を {合|あ}わせられました。ありがとう'],
+['{画家|がか}の {絵|え}を {美術館|びじゅつかん}へ','目黒','上野','みんなに {絵|え}を {見|み}て もらえます。ありがとう'],
+['{消防士|しょうぼうし}さんを {訓練|くんれん}へ','大崎','赤羽','{町|まち}を {守|まも}る {練習|れんしゅう}が できました。ありがとう'],
+['{迷子|まいご}の {子|こ}を お{母|かあ}さんの もとへ','西大井','渋谷','お{母|かあ}さんに {会|あ}えたよ。ありがとう'],
+['{大切|たいせつ}な {手紙|てがみ}を {届|とど}け{先|さき}へ','東村山','新宿','{手紙|てがみ}を {届|とど}けられました。ありがとう'],
+['コックさんを レストランへ','王子','品川','お{客|きゃく}さんに {料理|りょうり}を {出|だ}せました。ありがとう'],
+['{新|あたら}しい {本|ほん}を {図書館|としょかん}へ','石神井公園','池袋','みんなが {本|ほん}を {読|よ}めます。ありがとう'],
+['{人形劇|にんぎょうげき}を {幼稚園|ようちえん}へ','荻窪','東京','{子|こ}どもたちが {笑|わら}って くれました。ありがとう'],
+['{新鮮|しんせん}な {野菜|やさい}を {八百屋|やおや}さんへ','国分寺','新宿','{新鮮|しんせん}な {野菜|やさい}が {届|とど}きました。ありがとう'],
+['{歌手|かしゅ}を コンサートへ','西大井','新宿','みんなに {歌|うた}を {届|とど}けられました。ありがとう'],
+['{迷子|まいご}の {犬|いぬ}を {飼|か}い{主|ぬし}へ','田端','品川','{犬|いぬ}が {家|いえ}に {帰|かえ}れました。ありがとう'],
+['{駅弁|えきべん}を {新幹線|しんかんせん}の お{客|きゃく}さんへ','蒲田','東京','おいしい {駅弁|えきべん}が {届|とど}きました。ありがとう'],
+['{薬|くすり}を お{年寄|としよ}りの {家|いえ}へ','ひばりヶ丘','高田馬場','{薬|くすり}が {届|とど}いて {安心|あんしん}です。ありがとう'],
+['{修学旅行|しゅうがくりょこう}の {生徒|せいと}を {東京駅|とうきょうえき}へ','小平','東京','みんなで {旅行|りょこう}に {行|い}けます。ありがとう']];
+// 駅名・路線名のよみ（ふりがなと読み上げに使う）
+const YOMI={'高尾':'たかお','八王子':'はちおうじ','立川':'たちかわ','国分寺':'こくぶんじ','三鷹':'みたか','吉祥寺':'きちじょうじ','荻窪':'おぎくぼ','中野':'なかの','新宿':'しんじゅく','四ツ谷':'よつや','飯田橋':'いいだばし','御茶ノ水':'おちゃのみず','神田':'かんだ','東京':'とうきょう',
+'池袋':'いけぶくろ','高田馬場':'たかだのばば','渋谷':'しぶや','恵比寿':'えびす','目黒':'めぐろ','大崎':'おおさき','品川':'しながわ','浜松町':'はままつちょう','新橋':'しんばし','有楽町':'ゆうらくちょう','秋葉原':'あきはばら','上野':'うえの','日暮里':'にっぽり','西日暮里':'にしにっぽり','田端':'たばた','巣鴨':'すがも',
+'赤羽':'あかばね','王子':'おうじ','蒲田':'かまた','大井町':'おおいまち','西大井':'にしおおい','小岩':'こいわ','錦糸町':'きんしちょう','練馬':'ねりま','石神井公園':'しゃくじいこうえん','ひばりヶ丘':'ひばりがおか','清瀬':'きよせ','上石神井':'かみしゃくじい','田無':'たなし','小平':'こだいら','東村山':'ひがしむらやま',
+'山手線':'やまのてせん','中央線':'ちゅうおうせん','中央・総武線':'ちゅうおう・そうぶせん','京浜東北線':'けいひんとうほくせん','湘南新宿ライン':'しょうなんしんじゅくライン','相鉄線':'そうてつせん','西武線':'せいぶせん'};
+const WISH_MAX=3,CAR_ROWS=8;
 const rich=s=>s.replace(/\{([^|}]+)\|([^}]+)\}/g,'<ruby>$1<rt>$2</rt></ruby>');
 const kana=s=>s.replace(/\{([^|}]+)\|([^}]+)\}/g,'$2');
-let wishSeed=0,wishDone=new Set(),wishGold=0,wishStage='list',wishOpen=-1,wishPick=0,wishRoutes=[];
+const named=n=>YOMI[n]?'<ruby>'+n+'<rt>'+YOMI[n]+'</rt></ruby>':n;
+const DENSHA='<ruby>電車<rt>でんしゃ</rt></ruby>';
+let fleet={};   // 路線ごとの、走れる電車 [[車両キー, 形式名]…]
+let wishSeed=0,wishDone=new Set(),wishGold=0,wishStage='list',wishOpen=-1,wishRoutes=[],wishCar='',wishAll=false;
+const picture=key=>'icons/'+key.replace('/','__')+'.webp';
+const cars=line=>(fleet[line]&&fleet[line].length)?fleet[line]:[];
 function say(text){try{if(!('speechSynthesis' in window))return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='ja-JP';u.rate=.95;speechSynthesis.speak(u)}catch(e){}}
 // 路線の上で、駅aから駅bまでに通る駅（環状の路線は近いほう）
 function along(path,loop,a,b){
@@ -4243,47 +4262,50 @@ function along(path,loop,a,b){
  for(let k=i;;k=(k-1+n)%n){r.push(path[k]);if(k===j)break}
  return f.length<=r.length?f:r;
 }
+// 電車ルーレットに電車がある路線だけを使う（地下鉄は電車がないので、お願いには使わない）
 function legs(a,b){
  const out=[];
- for(const [key,name,color,off,loop,...paths] of LINES)for(const path of paths){const stops=along(path,loop,a,b);if(stops)out.push({key,name,color,off,stops})}
+ for(const [key,name,color,off,loop,...paths] of LINES){if(!(key in ICONS))continue;for(const path of paths){const stops=along(path,loop,a,b);if(stops)out.push({key,name,color,off,stops})}}
  return out;
 }
 const usable=route=>route.legs.every(leg=>owned[leg.key]>0);
-// 行き方：乗りかえなし（3つまで）と、乗りかえ1回（2つまで）。持っている電車で行けるものを先に、駅の数が少ない順。
+// 行き方：乗りかえなし（2つまで）。なければ、乗りかえ1回（2つまで）。持っている電車で行けるものを先に、駅の数が少ない順。
 function routes(a,b){
  const rank=(x,y)=>(usable(y)-usable(x))||(x.hops-y.hops);
- const direct=legs(a,b).map(leg=>({legs:[leg],hops:leg.stops.length-1,via:''})).sort(rank).slice(0,3);
- const skip={};for(const r of direct)skip[r.legs[0].key]=1;
+ const direct=legs(a,b).map(leg=>({legs:[leg],hops:leg.stops.length-1,via:''})).sort(rank).slice(0,2);
+ if(direct.some(usable))return direct;
  const best={};
  for(const x in ST){
   if(x===a||x===b||x==='相鉄へ')continue;
-  for(const one of legs(a,x)){if(skip[one.key])continue;
-   for(const two of legs(x,b)){if(skip[two.key]||two.key===one.key)continue;
-    const id=one.key+'>'+two.key,hops=one.stops.length+two.stops.length-2;
-    if(!best[id]||hops<best[id].hops)best[id]={legs:[one,two],hops,via:x};
-   }}
+  for(const one of legs(a,x))for(const two of legs(x,b)){
+   if(two.key===one.key)continue;
+   const id=one.key+'>'+two.key,hops=one.stops.length+two.stops.length-2;
+   if(!best[id]||hops<best[id].hops)best[id]={legs:[one,two],hops,via:x};
+  }
  }
- return direct.concat(Object.values(best).sort(rank).slice(0,2));
+ return direct.concat(Object.values(best).sort(rank).slice(0,2)).sort(rank);
 }
 function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
-// 今日のおねがい：かなえたものは残す。残りは、運べるものを先に。鍵つき（電車がない）は1件まで。
+// 今日のお願い：かなえたものは残す。残りは、運べるものを先に。鍵つき（電車がない）は1件まで。
 function todays(){
  const r=rng(wishSeed),order=WISHES.map((_,i)=>i);
  for(let i=order.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[order[i],order[j]]=[order[j],order[i]]}
  const pick=order.filter(i=>wishDone.has(i)).slice(0,WISH_MAX);let locked=0;
  for(const i of order){
   if(pick.length>=WISH_MAX)break;if(pick.includes(i))continue;
-  if(routes(WISHES[i][2],WISHES[i][3]).some(usable))pick.push(i);else if(!locked){locked=1;pick.push(i)}
+  const list=routes(WISHES[i][1],WISHES[i][2]);
+  if(list.some(usable))pick.push(i);else if(list.length&&!locked){locked=1;pick.push(i)}
  }
  return pick.sort((x,y)=>order.indexOf(x)-order.indexOf(y));
 }
 const btn=(cls,html,fn)=>{const b=document.createElement('button');b.type='button';if(cls)b.className=cls;b.innerHTML=html;b.onclick=fn;return b};
 const div=(cls,html)=>{const d=document.createElement('div');if(cls)d.className=cls;if(html!=null)d.innerHTML=html;return d};
-const wishText=w=>kana(w[0])+'の おねがい。'+kana(w[1])+'。'+w[2]+'から、'+w[3]+'まで。';
+const fromTo=w=>named(w[1])+' → '+named(w[2]);
+const wishText=w=>kana(w[0])+'。'+(YOMI[w[1]]||w[1])+'から、'+(YOMI[w[2]]||w[2])+'まで。';
 function marks(ids){
  const layer=document.getElementById('marks');if(!layer)return;layer.replaceChildren();
  ids.forEach((id,n)=>{
-  if(wishDone.has(id))return;const at=ST[WISHES[id][2]],g=el('g',{class:'mark',transform:'translate('+(at[0]-13)+','+(at[1]-15)+')'});
+  if(wishDone.has(id))return;const at=ST[WISHES[id][1]],g=el('g',{class:'mark',transform:'translate('+(at[0]-13)+','+(at[1]-15)+')'});
   g.append(el('circle',{r:11}),el('text',{x:0,y:5,'text-anchor':'middle'},String(n+1)));layer.append(g);
  });
 }
@@ -4293,72 +4315,122 @@ function showWishes(){
  if(!ids.length)return;
  const left=ids.filter(id=>!wishDone.has(id)).length,done=ids.length-left;
  if(wishStage==='list'){
-  const h=document.createElement('h2');h.innerHTML='🙏 きょうの おねがい<small>'+(left?'あと '+left+'<ruby>人<rt>にん</rt></ruby>':'ぜんぶ かなえたよ')+'</small>';box.append(h);
+  const h=document.createElement('h2');h.innerHTML='<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い<small>'+(left?'あと '+left+'<ruby>件<rt>けん</rt></ruby>':'<ruby>全部<rt>ぜんぶ</rt></ruby> かなえたよ')+'</small>';box.append(h);
   ids.forEach((id,n)=>{
-   const w=WISHES[id],list=routes(w[2],w[3]),ok=list.some(usable),isDone=wishDone.has(id);
-   const card=div('card'+(isDone?' done':ok?'':' locked'));
-   card.append(div('no',isDone?'😊':String(n+1)),div('',rich(w[0])+'：'+rich(w[1])+'<b>'+w[2]+' → '+w[3]+'</b>'));
-   if(isDone)card.append(div('','とどけたよ'));
-   else if(ok)card.append(btn('','はこぶ',()=>{wishOpen=id;wishRoutes=list;wishPick=list.findIndex(usable);wishStage='pick';showWishes();say(wishText(w)+'どの でんしゃで はこぶ？')}));
-   else{
-    const miss=(list[0]?list[0].legs.find(leg=>!(owned[leg.key]>0)):null);
-    card.append(btn('sub','ルーレットへ',()=>send('streamlit:setComponentValue',{dataType:'json',value:{roulette:1,t:Date.now()}})));
-    card.append(div('why','🔒 '+(miss?miss.name+'の ':'')+'<ruby>電車<rt>でんしゃ</rt></ruby>が ありません。<ruby>金<rt>きん</rt></ruby>メダルで ルーレットを <ruby>回<rt>まわ</rt></ruby>そう'));
-   }
+   const w=WISHES[id],list=routes(w[1],w[2]),ok=list.some(usable),isDone=wishDone.has(id);
+   const miss=ok||isDone||!list[0]?null:list[0].legs.find(leg=>!(owned[leg.key]>0));
+   const card=div('card'+(isDone?' done':''));
+   card.append(div('no',isDone?'😊':String(n+1)),div('',rich(w[0])+'<b>'+fromTo(w)+(miss?' ・ <u>🔒 '+named(miss.name)+'の'+DENSHA+'が<ruby>必要<rt>ひつよう</rt></ruby></u>':'')+'</b>'));
+   if(isDone)card.append(div('','<ruby>届<rt>とど</rt></ruby>けたよ'));
+   else if(ok)card.append(btn('','<ruby>運<rt>はこ</rt></ruby>ぶ',()=>{wishOpen=id;wishRoutes=list.filter(usable);wishAll=false;wishStage='pick';showWishes();say(wishText(w)+'どの でんしゃで はこぶ？')}));
+   else card.append(btn('sub','ルーレットへ',()=>send('streamlit:setComponentValue',{dataType:'json',value:{roulette:1,t:Date.now()}})));
    box.append(card);
   });
  }else if(wishStage==='pick'){
-  const w=WISHES[wishOpen],who=div('who');
-  who.append(div('',rich(w[0])+'：'+rich(w[1])+'<b>'+w[2]+' → '+w[3]+'</b>'),btn('say','🔊',()=>say(wishText(w))));
-  who.lastChild.setAttribute('aria-label','もういちど きく');
-  const h=document.createElement('h2');h.innerHTML='どの <ruby>電車<rt>でんしゃ</rt></ruby>で はこぶ？';box.append(who,h);
-  wishRoutes.forEach((route,n)=>{
-   const ok=usable(route),b=document.createElement('button');b.type='button';b.className='opt';b.disabled=!ok;b.setAttribute('aria-pressed',n===wishPick);
-   const chip=document.createElement('i');chip.style.background=route.legs.length>1?'linear-gradient('+route.legs[0].color+' 50%,'+route.legs[1].color+' 50%)':route.legs[0].color;
-   const have=Math.min(...route.legs.map(leg=>owned[leg.key]||0));
-   const detail=ok?MOTSU+'っている <ruby>電車<rt>でんしゃ</rt></ruby> '+have+'<ruby>本<rt>ほん</rt></ruby> ・ '+(route.via?route.via+'で のりかえ':'のりかえ なし'):'<ruby>電車<rt>でんしゃ</rt></ruby>が ないので えらべません';
-   b.append(chip,div('',route.legs.map(leg=>leg.name).join(' → ')+'<b>'+detail+'</b>'),document.createElement('u'));
-   if(!ok)b.lastChild.textContent='🔒';
-   b.onclick=()=>{wishPick=n;showWishes()};box.append(b);
-  });
-  const go=div('go');go.append(btn('sub','もどる',()=>{wishStage='list';showWishes()}),btn('','しゅっぱつ',depart));box.append(go);
+  // 運ぶ電車を、持っている電車のアイコンから自分で選ぶ。押すと、すぐ出発する。
+  const w=WISHES[wishOpen],head=div('head');
+  head.append(div('',rich(w[0])+'<b>'+fromTo(w)+'</b>'),btn('say','🔊',()=>say(wishText(w))));head.lastChild.setAttribute('aria-label','もう一度 聞く');
+  const h=document.createElement('h2');h.innerHTML='どの'+DENSHA+'で <ruby>運<rt>はこ</rt></ruby>ぶ？';box.append(head,h);
+  let hidden=0;
+  for(const route of wishRoutes){
+   const first=route.legs[0],line=div('line');
+   const chip=document.createElement('i');chip.style.background=first.color;
+   line.append(chip,div('',route.legs.map(leg=>named(leg.name)).join(' → ')),div('','<small>'+(route.via?named(route.via)+'で<ruby>乗<rt>の</rt></ruby>りかえ':'<ruby>乗<rt>の</rt></ruby>りかえなし')+'</small>'));
+   const grid=div('cars'),all=cars(first.key),list=all.length?all:[[CAR_NONE,first.name]];
+   const shown=wishAll?list:list.slice(0,CAR_ROWS);hidden+=list.length-shown.length;
+   for(const [key,series] of shown){
+    const b=btn('car','',()=>depart(route,key));
+    const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=key===CAR_NONE?ICONS[first.key]:picture(key);
+    const label=document.createElement('span');label.textContent=series;
+    b.append(img,label);b.setAttribute('aria-label',first.name+' '+series+'で 運ぶ');grid.append(b);
+   }
+   box.append(line,grid);
+  }
+  if(hidden)box.append(btn('sub more','ほかの'+DENSHA+'も <ruby>見<rt>み</rt></ruby>る（あと'+hidden+'<ruby>本<rt>ほん</rt></ruby>）',()=>{wishAll=true;showWishes()}));
+  box.append(btn('sub back','<ruby>戻<rt>もど</rt></ruby>る',()=>{wishStage='list';showWishes()}));
  }else if(wishStage==='run'){
-  const w=WISHES[wishOpen];box.append(div('who','<div>🚃 '+rich(w[0])+'を はこんで います…<b>'+w[2]+' → '+w[3]+'</b></div>'));
+  const w=WISHES[wishOpen];box.append(div('head','<div>'+rich(w[0])+'<b>'+fromTo(w)+'</b></div>'),document.createElementNS(SVG,'svg'));
+  box.lastChild.setAttribute('class','stage');box.lastChild.id='stage';
  }else{
   const w=WISHES[wishOpen],panel=div('thanks');
-  panel.append(div('','<strong>😊 とどけたよ！</strong>'));
-  const letter=div('who letter');letter.append(div('','<b>'+rich(w[0])+'から</b>「'+rich(w[4])+'」'),btn('say','🔊',()=>say(kana(w[4]))));letter.lastChild.setAttribute('aria-label','おれいを きく');
+  panel.append(div('','<strong><ruby>届<rt>とど</rt></ruby>けたよ！</strong>'));
+  if(wishCar){const img=document.createElement('img');img.alt='';img.src=wishCar;panel.append(img)}
+  const letter=div('letter');letter.append(div('','「'+rich(w[3])+'」'),btn('say','🔊',()=>say(kana(w[3]))));letter.lastChild.setAttribute('aria-label','お礼を 聞く');
   panel.append(letter,div('prize','😊 <ruby>金<rt>きん</rt></ruby>ニコリン 1<ruby>枚<rt>まい</rt></ruby> もらったよ'),
-   div('','<p>きょう えがおに した<ruby>人<rt>ひと</rt></ruby> '+done+' / '+ids.length+'<ruby>人<rt>にん</rt></ruby></p><div class="bar"><span style="width:'+Math.round(done/ids.length*100)+'%"></span></div>'),
-   btn('',left?'つぎの おねがいへ':'マップに もどる',()=>{document.getElementById('trip').replaceChildren();wishStage='list';showWishes()}));
+   btn('',left?'<ruby>次<rt>つぎ</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>いへ（あと'+left+'<ruby>件<rt>けん</rt></ruby>）':'マップに <ruby>戻<rt>もど</rt></ruby>る',()=>{wishStage='list';showWishes()}));
   box.append(panel);
  }
  resize();
 }
-// しゅっぱつ：選んだ電車の道を地図に出し、乗せた人を駅から駅へ動かす。着いたら記録する。
-function depart(){
- const route=wishRoutes[wishPick];if(!route||!usable(route)||wishStage!=='pick')return;
- const id=wishOpen,layer=document.getElementById('trip'),pts=[];layer.replaceChildren();
- for(const leg of route.legs){
-  const line=leg.stops.map(s=>[ST[s][0]+leg.off[0],ST[s][1]+leg.off[1]]),d=line.map(p=>p[0]+','+p[1]).join(' ');
-  layer.append(el('polyline',{points:d,class:'case'}),el('polyline',{points:d,class:'leg',stroke:leg.color}));
-  for(const p of line)pts.push(p);
+const CAR_NONE='-';
+// 出発：選んだ電車を大きく出して、路線の上を走らせる（画面は電車を追いかける）。着いたら記録する。
+function depart(route,car){
+ if(!route||!usable(route)||wishStage!=='pick')return;
+ const id=wishOpen,w=WISHES[id],first=route.legs[0];
+ const face=key=>key===CAR_NONE?ICONS[first.key]:picture(key);
+ wishCar=face(car);wishStage='run';showWishes();
+ const svg=document.getElementById('stage'),VW=250,VH=170,u=VW/100;
+ // 道のり（駅ごとの点）。legAt[i]＝その点がどの路線か。
+ const pts=[],legAt=[];
+ route.legs.forEach((leg,n)=>{leg.stops.forEach((s,i)=>{if(n&&!i)return;pts.push([ST[s][0]+leg.off[0],ST[s][1]+leg.off[1],s]);legAt.push(n)})});
+ for(const [key,,,off,loop,...paths] of LINES)for(const path of paths){
+  const line=path.map(s=>[ST[s][0]+off[0],ST[s][1]+off[1]]);if(loop)line.push(line[0]);
+  svg.append(el('polyline',{points:line.map(p=>p[0]+','+p[1]).join(' '),class:'rail','stroke-width':1.4*u}));
  }
- const rider=el('g',{});rider.append(el('circle',{r:15,class:'rider'}),el('text',{x:0,y:6,'text-anchor':'middle'},'😊'));layer.append(rider);
- const inside=pts.every(p=>p[0]>455&&p[0]<895&&p[1]>115&&p[1]<605);view(!inside);
- wishStage='run';showWishes();
- try{map.scrollIntoView({block:'center',behavior:'smooth'})}catch(e){}
+ route.legs.forEach(leg=>{
+  const d=leg.stops.map(s=>(ST[s][0]+leg.off[0])+','+(ST[s][1]+leg.off[1])).join(' ');
+  svg.append(el('polyline',{points:d,class:'case','stroke-width':5.4*u}),el('polyline',{points:d,class:'leg',stroke:leg.color,'stroke-width':3.4*u}));
+ });
+ const ends={[w[1]]:'出発',[w[2]]:'到着'};if(route.via)ends[route.via]='乗りかえ';
+ for(const p of pts){
+  const big=p[2] in ends;
+  svg.append(el('circle',{cx:p[0],cy:p[1],r:(big?2.6:1.5)*u,class:'stop','stroke-width':.7*u}));
+  svg.append(el('text',{x:p[0],y:p[1]+(big?11.2:6.4)*u,'text-anchor':'middle',class:'name','font-size':(big?5.6:3.8)*u,'stroke-width':1.3*u},p[2]));
+  if(big&&YOMI[p[2]])svg.append(el('text',{x:p[0],y:p[1]+5.6*u,'text-anchor':'middle',class:'name','font-size':2.7*u,'stroke-width':1*u},YOMI[p[2]]));
+ }
+ const trail=el('g',{}),train=el('g',{}),clip=el('clipPath',{id:'stage-clip'}),R=10.5*u,LIFT=R*1.05;   // 電車は線路の少し上に出す（駅名をかくさない）
+ clip.append(el('circle',{r:R-1.2*u}));
+ const image=el('image',{href:wishCar,x:-(R-1.2*u),y:-(R-1.2*u),width:2*(R-1.2*u),height:2*(R-1.2*u),'clip-path':'url(#stage-clip)',preserveAspectRatio:'xMidYMid slice'});
+ const ring=el('circle',{r:R,fill:first.color,stroke:'#fff','stroke-width':1.1*u});
+ const rider=el('g',{transform:'translate('+(R*.78)+','+(-R*.78)+')'});rider.append(el('circle',{r:4*u,class:'ring','stroke-width':.6*u}),el('text',{x:0,y:1.9*u,'text-anchor':'middle','font-size':5*u},'😊'));
+ train.append(clip,el('ellipse',{cx:0,cy:LIFT,rx:R*.7,ry:1.5*u,fill:'#24344e',opacity:.22}),ring,image,rider);
+ const shout=el('g',{opacity:0}),shoutMain=el('text',{class:'shout','text-anchor':'middle','font-size':8*u,'stroke-width':1.6*u}),shoutYomi=el('text',{class:'shout','text-anchor':'middle','font-size':3.6*u,'stroke-width':1.2*u});
+ shout.append(shoutYomi,shoutMain);
+ svg.append(trail,train,shout);
  const seg=[];let total=0;for(let i=1;i<pts.length;i++){const d=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);seg.push(d);total+=d}
- const still=matchMedia('(prefers-reduced-motion: reduce)').matches,time=still?0:Math.min(7000,Math.max(3000,total*14)),began=performance.now();
- const at=k=>{let far=k*total;for(let i=0;i<seg.length;i++){if(far<=seg[i]||i===seg.length-1){const t=seg[i]?Math.min(1,far/seg[i]):1;return[pts[i][0]+(pts[i+1][0]-pts[i][0])*t,pts[i][1]+(pts[i+1][1]-pts[i][1])*t]}far-=seg[i]}return pts[0]};
- const arrive=()=>{
-  const end=pts[pts.length-1];rider.setAttribute('transform','translate('+end[0]+','+end[1]+')');
-  if(!wishDone.has(id)){wishDone.add(id);wishGold++;send('streamlit:setComponentValue',{dataType:'json',value:{wish:{id,lines:route.legs.map(leg=>leg.key)},t:Date.now()}})}
-  wishStage='thanks';showWishes();show();say('とどけたよ。'+kana(WISHES[id][4])+'。きんニコリンを 1まい もらったよ');
+ const at=k=>{let far=k*total;for(let i=0;i<seg.length;i++){if(far<=seg[i]||i===seg.length-1){const t=seg[i]?Math.min(1,far/seg[i]):1;return[pts[i][0]+(pts[i+1][0]-pts[i][0])*t,pts[i][1]+(pts[i+1][1]-pts[i][1])*t,legAt[i+1]]}far-=seg[i]}return[pts[0][0],pts[0][1],0]};
+ const camera=(x,y)=>svg.setAttribute('viewBox',(x-VW/2).toFixed(1)+' '+(y-VH/2-9*u).toFixed(1)+' '+VW+' '+VH);
+ const call=(text,yomi,x,y)=>{shoutMain.textContent=text;shoutYomi.textContent=yomi;shoutMain.setAttribute('x',x);shoutMain.setAttribute('y',y-LIFT-R-4*u);shoutYomi.setAttribute('x',x);shoutYomi.setAttribute('y',y-LIFT-R-11.6*u);shout.setAttribute('opacity',1)};
+ const put=(x,y,bob)=>{train.setAttribute('transform','translate('+x.toFixed(1)+','+(y-LIFT+bob).toFixed(1)+')');camera(x,y)};
+ const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const HOLD=700,RUN=still?0:Math.min(8000,Math.max(3600,total*16)),began=performance.now();
+ let legNow=0,puff=0,over=false;
+ const finish=()=>{
+  if(over)return;over=true;
+  if(!wishDone.has(id)){wishDone.add(id);wishGold++;send('streamlit:setComponentValue',{dataType:'json',value:{wish:{id,lines:route.legs.map(leg=>leg.key),train:car},t:Date.now()}})}
+  wishStage='thanks';showWishes();show();say('とどけたよ。'+kana(w[3])+'。きんニコリンを 1まい もらったよ');
  };
- const move=now=>{const k=time?(now-began)/time:1;if(k>=1){arrive();return}const p=at(k);rider.setAttribute('transform','translate('+p[0].toFixed(1)+','+p[1].toFixed(1)+')');requestAnimationFrame(move)};
- rider.setAttribute('transform','translate('+pts[0][0]+','+pts[0][1]+')');
- if(time)requestAnimationFrame(move);else arrive();
+ put(pts[0][0],pts[0][1],0);call('出発！','しゅっぱつ',pts[0][0],pts[0][1]);
+ if(!RUN){finish();return}
+ const move=now=>{
+  if(!svg.isConnected)return;
+  const t=now-began-HOLD;
+  if(t<0){requestAnimationFrame(move);return}
+  const k=Math.min(1,t/RUN),e=k<.5?4*k*k*k:1-Math.pow(-2*k+2,3)/2,p=at(e);
+  if(k>.04&&k<.96)shout.setAttribute('opacity',0);
+  if(p[2]!==legNow&&route.legs[p[2]]){legNow=p[2];const leg=route.legs[legNow];ring.setAttribute('fill',leg.color);image.setAttribute('href',ICONS[leg.key]||wishCar);call('乗りかえ！','の',p[0],p[1])}
+  put(p[0],p[1],k<1?Math.sin(now/90)*.5*u:0);
+  if(now-puff>70&&k<1){puff=now;const dot=el('circle',{cx:p[0],cy:p[1],r:2.2*u,fill:route.legs[legNow].color,opacity:.55});trail.append(dot);const born=now;
+   const fade=n=>{const q=(n-born)/650;if(q>=1||!dot.isConnected){dot.remove();return}dot.setAttribute('opacity',.55*(1-q));dot.setAttribute('r',(2.2+q*1.6)*u);requestAnimationFrame(fade)};requestAnimationFrame(fade)}
+  if(k<1){requestAnimationFrame(move);return}
+  // 到着：まわりに星を出してから、お礼の画面へ
+  const end=pts[pts.length-1];call('到着！','とうちゃく',end[0],end[1]);
+  const stars=[];for(let i=0;i<10;i++){const s=el('text',{'text-anchor':'middle','font-size':6*u},i%2?'⭐':'😊');svg.append(s);stars.push(s)}
+  const burst=n=>{const q=Math.min(1,(n-now)/800);stars.forEach((s,i)=>{const a=i/stars.length*Math.PI*2,d=(R+q*26*u);s.setAttribute('x',end[0]+Math.cos(a)*d);s.setAttribute('y',end[1]+Math.sin(a)*d);s.setAttribute('opacity',1-q*q)});if(q<1&&svg.isConnected)requestAnimationFrame(burst);else finish()};
+  requestAnimationFrame(burst);
+ };
+ requestAnimationFrame(move);
+ setTimeout(finish,HOLD+RUN+2500);   // 画面が止まっていても、かならず着く
 }
 let last=0,shown=0,looping=false;
 function tick(now){
@@ -4386,7 +4458,7 @@ addEventListener('message',event=>{
  started=true;sid=String(args.sid||'');owned=args.owned||{};broken=args.broken||{};
  work=Number(args.work_seconds)||0;asOf=Number(args.as_of)||Date.now()/1000;working=0;
  for(const key in owned)working+=Number(owned[key])||0;
- wishSeed=Number(args.wish_seed)||0;wishDone=new Set((args.wish_done||[]).map(Number));wishGold=Number(args.wish_gold)||0;wishStage='list';wishOpen=-1;
+ fleet=args.trains||{};wishSeed=Number(args.wish_seed)||0;wishDone=new Set((args.wish_done||[]).map(Number));wishGold=Number(args.wish_gold)||0;wishStage='list';wishOpen=-1;
  build();showNews(args.added_today||{},Number(args.news_until)||0);showIncidents();showWishes();show();place();resize();
 });
 new ResizeObserver(resize).observe(document.body);
@@ -4410,6 +4482,14 @@ def cm_train_map_component():
     folder = Path(tempfile.gettempdir()) / ('cm_train_map_' + hashlib.sha256(frontend.encode()).hexdigest()[:18])
     folder.mkdir(exist_ok=True, parents=True)
     (folder / 'index.html').write_text(frontend, encoding='utf-8')
+    # お願いで「運ぶ電車」を選ぶときの絵（車両ごとに1枚。画面は必要な絵だけを読む）
+    from base64 import b64decode
+    icons = folder / 'icons'
+    icons.mkdir(exist_ok=True)
+    for train, symbol in CM_TRAIN_SYMBOLS.items():
+        picture = icons / (train.replace('/', '__') + '.webp')
+        if not picture.exists():
+            picture.write_bytes(b64decode(symbol[2]))
     return components.declare_component('cm_train_map', path=str(folder))
 
 
@@ -4427,6 +4507,17 @@ def cm_train_map_owned(collection, fleet=None):
             if out:
                 broken[line] = broken.get(line, 0) + out
     return owned, broken
+
+
+def cm_train_map_fleet(collection, fleet=None):
+    """路線ごとの、走れる電車（故障していないもの）の [車両キー, 形式名] の列。お願いで運ぶ電車を選ぶのに使う。"""
+    rows = {}
+    trains = (fleet or {}).get('trains') or {}
+    for train, symbol in CM_TRAIN_SYMBOLS.items():
+        count = safe_int((collection or {}).get(train))
+        if count > 0 and count > safe_int((trains.get(train) or {}).get('broken')):
+            rows.setdefault(train.split('/', 1)[0], []).append([train, symbol[1]])
+    return rows
 
 
 def render_train_map(profile):
@@ -4447,6 +4538,7 @@ def render_train_map(profile):
             jst_now = datetime.now(timezone(timedelta(hours=9)))
             midnight = (jst_now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
             state = {'profile': profile, 'sid': secrets.token_urlsafe(12), 'owned': owned, 'broken': broken,
+                     'trains': cm_train_map_fleet(overview.get('collection'), fleet),
                      'added_today': added, 'news_until': midnight.timestamp(),
                      'work_seconds': safe_int(fleet.get('work_seconds')), 'as_of': float(fleet.get('as_of') or time.time()),
                      # おねがい：今日どれを出すかを決める種（学習者と日付で決まる）、今日かなえた番号、これまでにかなえた数（＝金ニコリン）
@@ -4467,7 +4559,7 @@ def render_train_map(profile):
     event = cm_train_map_component()(
         sid=state['sid'], owned=state['owned'], broken=state['broken'], work_seconds=state['work_seconds'], as_of=state['as_of'],
         added_today=state['added_today'], news_until=state['news_until'],
-        wish_seed=state['wish_seed'], wish_done=state['wish_done'], wish_gold=state['wish_gold'],
+        wish_seed=state['wish_seed'], wish_done=state['wish_done'], wish_gold=state['wish_gold'], trains=state['trains'],
         key='cm_train_map_' + state['sid'], default=None)
     # おねがいを かなえたとき：記録する（画面はそのまま。金ニコリンは画面がもう足している）。
     wish = event.get('wish') if isinstance(event, dict) else None
