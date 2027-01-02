@@ -10578,6 +10578,8 @@ def cm_parent_review_items(profile, day, sources, *, refresh=False):
 # 3. 予定の学習の時間が1日の目安に届いたら、残りの課題は次の学習日に回して、その日は達成とする（必須の単元は残す）。
 #    自主学習（予定にない回）と中断（最後までやらなかった回）の時間は、予定の学習とは別に記録する。
 #    追加は、本人がボタンを押したときだけ、合計10分まで。
+# 3b. 初回はおうちの人とやる想定（2027-01-03）：初回の正答率では判定しない。初回を終えた単元は、正答率に関係なく、
+#    次の学習日に2回目（kind: second）を出し、その2回目の正答率（6/8）から、やり直し・7日後の確かめを決める。
 # 4. 枠に入れる順：やり直しと7日後の単元の回 → 6/8以上の単元の確かめ（1問） → そのほか（重点・新しい学習）。
 #    入らなかった分は次の学習日に回し、もとの日から実際にあいた日数（gap_days）を記録する。
 # 5. 記録は payload['spaced']（出した単元・問題・出せなかった分）と payload['time']（予定・自主・中断・追加の時間）。
@@ -10589,12 +10591,14 @@ CM_RECHECK_DAYS = 7                 # つまずいた日・解いた日から、
 CM_RECHECK_WINDOW_DAYS = 21         # これより古い分は追わない（ふだんの復習間隔にまかせる）
 CM_EXTRA_LIMIT_MS = 10 * 60000      # 目安に届いたあとの追加（本人が希望したときだけ）
 CM_REVIEW_MAX_QUESTIONS = 6         # 復習（復習-教科）1回の問題数の上限
-CM_SPACED_RANK = {'redo': 0, 'stepback': 0, 'check7_low': 1}
+CM_SPACED_RANK = {'second': 0, 'redo': 0, 'stepback': 0, 'check7_low': 1}
 CM_SPACED_REASONS = {
+    'second': '初回はおうちの人とやったので、2回目を自分で（この回の正答率で判定）',
     'redo': '前の回の正答率が低かったので、別の問題でやり直し',
     'stepback': '前提の確かめが残念だったので、1つ前の単元にもどって練習',
     'check7_low': 'つまずいた日から7日たったので、別の問題で確かめ'}
 CM_SPACED_CHIPS = {
+    'second': '<ruby>自分<rt>じぶん</rt></ruby>で2<ruby>回目<rt>かいめ</rt></ruby>',
     'redo': 'やり<ruby>直<rt>なお</rt></ruby>し',
     'stepback': '<ruby>戻<rt>もど</rt></ruby>って<ruby>練習<rt>れんしゅう</rt></ruby>',
     'check7_low': '7<ruby>日後<rt>かご</rt></ruby>の<ruby>確<rt>たし</rt></ruby>かめ'}
@@ -10639,11 +10643,12 @@ def cm_check_question_unit(unit):
     return False
 
 
-def cm_spaced_plan(rounds, log, prereqs, today, *, unit_ok, question_ok):
+def cm_spaced_plan(rounds, log, prereqs, today, *, unit_ok, question_ok, totals=None):
     """その日に出したい「やり直し・7日後の確かめ」を決める（通信なし）。
     rounds：cm_unit_rounds。log：cm_spaced_question_log（これまでに出した1問の確かめと、その最初の答え）。
     unit_ok(単元)：その単元の回を「きょうやること」に出せるか。question_ok(単元)：その単元の問題を1問だけ出せるか。
-    返り値 units：単元の回 [{kind: redo / stepback / check7_low, unit, basis（もとの日）, due（出す予定だった日）, prereq?, from?}]、
+    totals：単元ごとの、これまでにやり終えた回数。渡すと、初回（おうちの人とやる回）は判定に使わず、次の学習日に2回目（second）を出す。
+    返り値 units：単元の回 [{kind: second / redo / stepback / check7_low, unit, basis（もとの日）, due（出す予定だった日）, prereq?, from?}]、
            questions：1問の確かめ [{kind: check7_ok / recheck, unit, for_unit, basis, due}]。どちらも、枠に入れる順。"""
     from collections import defaultdict
     low = lambda row: row[1] / row[2] < CM_LOW_RATE
@@ -10661,6 +10666,13 @@ def cm_spaced_plan(rounds, log, prereqs, today, *, unit_ok, question_ok):
     for unit, rows in rounds.items():
         if not rows or not unit_ok(unit):
             continue
+        if totals is not None and totals.get(unit, len(rows)) <= len(rows):
+            # 記録のいちばん古い回が初回。初回しかなければ、次の学習日に2回目。2回目からの回だけで判定する。
+            if len(rows) == 1:
+                if window(rows[0][0]):
+                    units.append({'kind': 'second', 'unit': unit, 'basis': rows[0][0], 'due': after(rows[0][0], 1)})
+                continue
+            rows = rows[1:]
         last_day = rows[-1][0]
         if low(rows[-1]):
             stumble = last_day
@@ -10879,8 +10891,12 @@ def cm_plan_add_spaced(profile, today, now, *, menus, selectable, analysis, even
         # 読めなかった日は、1問の確かめ（前提・7日後）を出さず、単元の回だけを決める。
         cm_diag_record('operation', 'cm_spaced_question_log', status='error', error=exc)
         log, prereq_rows, log_ok = [], [], False
+    totals = defaultdict(int)  # 単元ごとの、やり終えた回数（教材の版がちがっても同じ単元として数える）
+    for (source, menu_id, _version), count in analysis.get('completed', {}).items():
+        totals[(source, menu_id)] += count
     plan = cm_spaced_plan(cm_unit_rounds(analysis), log, cm_unit_prereqs(menus, prereq_rows if isinstance(prereq_rows, list) else []),
-                          today, unit_ok=unit_ok, question_ok=lambda unit: log_ok and unit in by_id and cm_check_question_unit(unit))
+                          today, unit_ok=unit_ok, question_ok=lambda unit: log_ok and unit in by_id and cm_check_question_unit(unit),
+                          totals=totals)
     note = lambda entry: {'basis': entry['basis'].isoformat(), 'due': entry['due'].isoformat(),
                           'gap_days': (today - entry['basis']).days}
     carry = lambda kind, unit, entry: {'kind': kind, 'source_app': unit[0], 'menu_id': unit[1],
@@ -11942,6 +11958,7 @@ def render_daily_plan(apps, return_event=None):
             st.write('教科の中では、初回の正答やメダルの傾向から、習得した分野は次の単元へ進み、'
                      'つまずいた分野は同じ単元の練習と復習を優先します。学習が同期されると、該当する課題の達成状況を更新します。')
             st.write('単元の復習間隔は正答が続くと1→3→7→14→30日へ延ばし、つまずくと翌日に戻します。')
+            st.write('初回はおうちの人とやる想定なので、初回を終えた単元は、正答率に関係なく次の学習日に2回目を出し、その2回目の正答率（6/8）で判定します。')
             st.write('正答率の低い回（6/8未満）があった単元は、次の学習日に「やり直し」として、新しい学習より先に出します。'
                      '前提の単元を復習の中で先に1問確かめ、残念なら1つ前の単元にもどります。'
                      'つまずいた日から7日後に、その単元をもう一度出します。6/8以上だった単元は、7日後に復習の中で1問だけ確かめます'
