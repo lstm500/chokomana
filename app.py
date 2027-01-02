@@ -3357,12 +3357,12 @@ CM_TRAIN_STYLE = """<style>
   display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem
 }
 .st-key-cm_navigation [data-testid=stHorizontalBlock]{grid-template-columns:repeat(5,minmax(0,1fr))}
-.st-key-cm_train_views [data-testid=stHorizontalBlock]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem}
+.st-key-cm_train_views [data-testid=stHorizontalBlock]{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.3rem}
 .st-key-cm_train_views [data-testid=stColumn]{min-width:0;width:100%!important}
-.st-key-cm_train_views button{min-height:44px;padding:.25rem .4rem}
+.st-key-cm_train_views button{min-height:44px;padding:.25rem .15rem}.st-key-cm_train_views button p{font-size:.9rem;white-space:nowrap}
 .cm-plan-nth{display:inline-block;margin-left:.5rem;padding:0 .5rem;border-radius:999px;background:#eef1f4;color:#445468;font-size:.8rem;font-weight:700;line-height:1.9;vertical-align:middle;white-space:nowrap}
 .cm-plan-nth.cm-plan-first{background:#c8192c;color:#fff}
-:is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]){padding:.55rem .7rem;border:1px solid #e0e7ee;border-radius:14px;background:#fff;gap:.35rem}
+:is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]){padding:.55rem .7rem .8rem;border:1px solid #e0e7ee;border-radius:14px;background:#fff;gap:.35rem}
 [class*="st-key-cm_hire_have_"]{border-color:#b9d6c8!important;background:#f3faf6!important}
 :is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]) [data-testid=stHorizontalBlock]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;align-items:center}
 :is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]) [data-testid=stColumn]{min-width:0;width:100%!important}
@@ -4821,12 +4821,93 @@ def render_train_hire(profile):
                             unsafe_allow_html=True)
 
 
+# 両替（2027-01-02 追加）：銀メダル2枚・銅メダル3枚・白メダル4枚を、金メダル1枚に替える。
+# ・保存先：cm_medal_exchanges。両替＝cm_medal_exchange_v1（p_gold＝もらう金メダルの枚数）。残りの枚数は概要（cm_train_overview_v3）の balances。
+# ・1回ずつ、または持っている分をまとめて替えられる。押したあとに確認を出す（元には戻せないため）。
+# ・画面のカードは「雇う」と同じ見た目（cm_hire_card_… の決まりを使う）。
+CM_MEDAL_EXCHANGE = {
+    'silver': {'icon': '🥈', 'name': '<ruby>銀<rt>ぎん</rt></ruby>メダル', 'plain': '銀メダル', 'rate': 2},
+    'bronze': {'icon': '🥉', 'name': '<ruby>銅<rt>どう</rt></ruby>メダル', 'plain': '銅メダル', 'rate': 3},
+    'white': {'icon': '⚪', 'name': '<ruby>白<rt>しろ</rt></ruby>メダル', 'plain': '白メダル', 'rate': 4},
+}
+
+
+def render_train_exchange(profile):
+    """両替：メダルの種類ごとに1枚のカード（何枚を金メダル1枚に替えられるか・持っている枚数・右に「両替する」）。"""
+    from uuid import uuid4
+    notice = st.session_state.pop('cm_train_exchange_notice', None)
+    try:
+        overview = cm_train_request('cm_train_overview_v3', profile)
+    except Exception as exc:
+        cm_diag_record('operation', 'cm_train_exchange_load', status='error', error=exc)
+        cm_error('読み込めませんでした。')
+        if cm_button('もう一度読み込む', key='cm_train_exchange_retry', use_container_width=True):
+            st.rerun()
+        return
+    balances = overview.get('balances') or {}
+    gold = safe_int(balances.get('gold'))
+    st.markdown('<div class="cm-hire-top"><b>メダルの <ruby>両替<rt>りょうがえ</rt></ruby></b>'
+                f'<span><ruby>持<rt>も</rt></ruby>っている <ruby>金<rt>きん</rt></ruby>メダル {gold}<ruby>枚<rt>まい</rt></ruby></span></div>',
+                unsafe_allow_html=True)
+    if notice:
+        (st.success if notice[0] == 'ok' else cm_error)(notice[1])
+    asking = st.session_state.get('cm_train_exchange_ask')
+    for grade, info in CM_MEDAL_EXCHANGE.items():
+        have, rate = safe_int(balances.get(grade)), info['rate']
+        can = have // rate
+        ask = bool(asking and asking.get('grade') == grade and asking.get('profile') == profile and 1 <= safe_int(asking.get('gold')) <= can)
+        about = f'<div class="cm-hire"><i>{info["icon"]}</i><b>{info["name"]}</b></div>'
+        effect = (f'<div class="cm-hire-effect">{info["name"]} {rate}<ruby>枚<rt>まい</rt></ruby>を、<ruby>金<rt>きん</rt></ruby>メダル 1<ruby>枚<rt>まい</rt></ruby>に '
+                  f'<ruby>両替<rt>りょうがえ</rt></ruby>できます。（<ruby>持<rt>も</rt></ruby>っている {info["name"]}：{have}<ruby>枚<rt>まい</rt></ruby>）</div>')
+        with st.container(key=f'cm_hire_card_ex_{grade}'):
+            if ask:
+                amount = safe_int(asking.get('gold'))
+                st.markdown(about + effect, unsafe_allow_html=True)
+                st.markdown(f'<div class="cm-hire-note">{info["name"]} {amount * rate}<ruby>枚<rt>まい</rt></ruby>を、<ruby>金<rt>きん</rt></ruby>メダル {amount}<ruby>枚<rt>まい</rt></ruby>に '
+                            '<ruby>両替<rt>りょうがえ</rt></ruby>しますか？ <ruby>元<rt>もと</rt></ruby>には <ruby>戻<rt>もど</rt></ruby>せません。</div>', unsafe_allow_html=True)
+                with st.container(key=f'cm_hire_ask_ex_{grade}'):
+                    yes, no = st.columns(2, gap='small')
+                    with yes:
+                        if cm_button('はい', key='cm_train_exchange_yes_' + grade, use_container_width=True, type='primary'):
+                            st.session_state.pop('cm_train_exchange_ask', None)
+                            try:
+                                result = cm_train_request('cm_medal_exchange_v1', profile, p_grade=grade, p_gold=amount, p_request_id=asking['id'])
+                                state = result.get('status') if isinstance(result, dict) else None
+                            except Exception as exc:
+                                cm_diag_record('operation', 'cm_medal_exchange', status='error', error=exc)
+                                state = 'error'
+                            st.session_state['cm_train_exchange_notice'] = {
+                                'ok': ('ok', f'{info["plain"]} {amount * rate}枚を、金メダル {amount}枚に 両替しました。'),
+                                'no_medal': ('error', f'{info["plain"]}が 足りません。'),
+                            }.get(state, ('error', '両替できませんでした。もう一度 ためしてください。'))
+                            st.rerun()
+                    with no:
+                        if cm_button('やめる', key='cm_train_exchange_no_' + grade, use_container_width=True):
+                            st.session_state.pop('cm_train_exchange_ask', None)
+                            st.rerun()
+                continue
+            left, right = st.columns([3, 1], gap='small')
+            with left:
+                st.markdown(about, unsafe_allow_html=True)
+            with right:
+                if can < 1:
+                    cm_button(f'あと{rate - have}枚', key='cm_train_exchange_' + grade, disabled=True)
+                elif cm_button('両替する', key='cm_train_exchange_' + grade, type='primary'):
+                    # 同じ押下が2回届いても、両替は1回（番号で見分ける）
+                    st.session_state['cm_train_exchange_ask'] = {'profile': profile, 'grade': grade, 'gold': 1, 'id': str(uuid4())}
+                    st.rerun()
+            st.markdown(effect, unsafe_allow_html=True)
+            if can >= 2 and cm_button(f'まとめて両替する（金メダル {can}枚ぶん）', key='cm_train_exchange_all_' + grade, use_container_width=True):
+                st.session_state['cm_train_exchange_ask'] = {'profile': profile, 'grade': grade, 'gold': can, 'id': str(uuid4())}
+                st.rerun()
+
+
 def render_train_page(profile):
-    """電車ルーレットのページ：上のボタンで「ルーレット」「マップ」「雇う」を切り替える。"""
+    """電車ルーレットのページ：上のボタンで「ルーレット」「マップ」「雇う」「両替」を切り替える。"""
     view = st.session_state.get('cm_train_view', 'roulette')
     with st.container(key='cm_train_views'):
-        cols = st.columns(3, gap='small')
-        for col, (name, label) in zip(cols, (('roulette', 'ルーレット'), ('map', 'マップ'), ('hire', '雇う'))):
+        cols = st.columns(4, gap='small')
+        for col, (name, label) in zip(cols, (('roulette', 'ルーレット'), ('map', 'マップ'), ('hire', '雇う'), ('exchange', '両替'))):
             with col:
                 if cm_button(label, key='cm_train_view_' + name, use_container_width=True,
                              type='primary' if view == name else 'secondary') and view != name:
@@ -4840,6 +4921,10 @@ def render_train_page(profile):
         render_train_hire(profile)
         return
     st.session_state.pop('cm_train_hire_ask', None)
+    if view == 'exchange':
+        render_train_exchange(profile)
+        return
+    st.session_state.pop('cm_train_exchange_ask', None)
     render_train_roulette(profile)
 
 
