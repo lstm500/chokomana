@@ -622,6 +622,18 @@ def cm_award_plan_complete(profile, target_day):
     return (rows, streak) if isinstance(rows, list) and rows else None
 
 
+def cm_plan_conductor_medal(profile, day):
+    """その日に、車掌の「掌」の金メダルが記録されているか（車掌を雇っている間に全部クリアした日）。読めなければ False。"""
+    try:
+        rows = cm_account_request("GET", "/rest/v1/" + TABLE_NAME, params={
+            "profile_id": "eq." + profile, "source_app": "eq." + CM_PLAN_COMPLETE_SOURCE,
+            "category_key": "eq.daily_plan_conductor", "study_date": "eq." + str(day)[:10], "select": "stamp_id", "limit": "1"}) or []
+        return bool(rows)
+    except RuntimeError as exc:
+        cm_diag_record("operation", "cm_plan_conductor_medal", status="error", error=exc)
+        return False
+
+
 def cm_check_plan_complete(profile, target_day):
     key = "cm_plan_complete_checked:" + profile + ":" + target_day.isoformat()
     if st.session_state.get(key):
@@ -634,7 +646,8 @@ def cm_check_plan_complete(profile, target_day):
         return
     st.session_state[key] = True
     if result:
-        st.session_state["cm_plan_complete_popup"] = {"profile": profile, "count": len(result[0]), "streak": result[1]}
+        st.session_state["cm_plan_complete_popup"] = {"profile": profile, "count": len(result[0]), "streak": result[1],
+                                                      "conductor": cm_plan_conductor_medal(profile, target_day)}
     else:
         # みまもりの操作で、先にサーバーがメダルを記録していた日は、ここでお祝いを出す。
         cm_claim_plan_complete_notice(profile)
@@ -664,7 +677,8 @@ def cm_claim_plan_complete_notice(profile):
         return False
     st.session_state["cm_plan_complete_popup"] = {
         "profile": profile, "count": max(1, safe_int(claimed[0].get("medals"), 1)),
-        "streak": max(1, safe_int(claimed[0].get("streak"), 1)), "day": str(claimed[0]["study_date"])[:10]}
+        "streak": max(1, safe_int(claimed[0].get("streak"), 1)), "day": str(claimed[0]["study_date"])[:10],
+        "conductor": cm_plan_conductor_medal(profile, str(claimed[0]["study_date"])[:10])}
     return True
 
 
@@ -694,8 +708,9 @@ def cm_plan_complete_day_words(day):
             f'{target.month}<ruby>月<rt>がつ</rt></ruby>{target.day}<ruby>日<rt>にち</rt></ruby>は')
 
 
-def cm_plan_complete_speech_html(text, rate):
-    payload = _safe_json({"text": text, "rate": rate})
+def cm_plan_complete_speech_html(text, rate, melody=''):
+    """お祝いの読み上げ。melody（発車メロディーのURL）があれば、いっしょに流す（車掌のメダルをもらった日）。"""
+    payload = _safe_json({"text": text, "rate": rate, "melody": melody})
     return """<!doctype html><html lang="ja"><head><meta charset="utf-8"><style>
 body{margin:0;font-family:system-ui,'Noto Sans JP',sans-serif;background:transparent}
 button{min-height:44px;padding:8px 16px;border:2px solid #c9952b;border-radius:14px;background:#fff8df;
@@ -706,7 +721,10 @@ p{margin:4px 0 0;color:#5b6576;font-size:12px}
 (function(cfg){
  let w=window;try{if(window.parent&&window.parent.speechSynthesis)w=window.parent}catch(e){w=window}
  const status=document.getElementById('status');let started=false;
+ let tune=null;
+ function play(){if(!cfg.melody)return;try{tune=tune||new Audio(cfg.melody);tune.volume=.7;tune.currentTime=0;const p=tune.play();if(p&&p.catch)p.catch(()=>{})}catch(e){}}
  function say(manual){
+  play();
   const synth=w.speechSynthesis;
   if(!synth||!w.SpeechSynthesisUtterance){status.textContent='この端末では読み上げを再生できません。';return}
   const voices=synth.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang||''));
@@ -731,6 +749,13 @@ def cm_show_plan_complete(profile):
         return
 
     count, streak = popup.get("count", 1), popup.get("streak", 1)
+    conductor = bool(popup.get("conductor"))
+    melody = ''
+    if conductor:
+        # 発車メロディーを1曲（どれか）。音源が読めないときは、音なしでお祝いだけ出す。
+        import random
+        tunes = list(cm_train_melody_urls().values())
+        melody = random.choice(tunes) if tunes else ''
     bonus = lead = ""
     if count > 1:
         week = streak == 7
@@ -746,16 +771,20 @@ def cm_show_plan_complete(profile):
     def award():
         medal = ('<div class="cm-stamp gold" style="margin:0" aria-label="金メダルスタンプ 完"><span class="cm-grade">金メダル</span>'
                  '<span class="cm-stamp-char">完</span><span class="cm-stamp-reading">かん</span></div>')
-        st.markdown('<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin:0 0 8px">' + medal * count + '</div>',
+        # 車掌を雇っている間に全部クリアした日は、「掌」の金メダルが1枚ふえる
+        extra = ('<div class="cm-stamp gold" style="margin:0" aria-label="金メダルスタンプ 掌"><span class="cm-grade">金メダル</span>'
+                 '<span class="cm-stamp-char">掌</span><span class="cm-stamp-reading">しょう</span></div>') if conductor else ''
+        st.markdown('<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin:0 0 8px">' + medal * count + extra + '</div>',
                     unsafe_allow_html=True)
         st.markdown('<p style="font-size:1.25rem;font-weight:800;line-height:2.2;margin:.4rem 0">'
                     + (lead or '<ruby>今日<rt>きょう</rt></ruby>は') + '<ruby>全部<rt>ぜんぶ</rt></ruby><ruby>達成<rt>たっせい</rt></ruby>です。'
                     'おめでとうございます！</p>'
-                    '<p style="line-height:2.1;margin:0"><ruby>金<rt>きん</rt></ruby>メダルを' + str(count) + '<ruby>枚<rt>まい</rt></ruby>もらったよ。'
+                    '<p style="line-height:2.1;margin:0"><ruby>金<rt>きん</rt></ruby>メダルを' + str(count + (1 if conductor else 0)) + '<ruby>枚<rt>まい</rt></ruby>もらったよ。'
+                    + ('（1<ruby>枚<rt>まい</rt></ruby>は <ruby>車掌<rt>しゃしょう</rt></ruby>さんから）' if conductor else '') +
                     '<ruby>電車<rt>でんしゃ</rt></ruby>ルーレットで<ruby>使<rt>つか</rt></ruby>えるよ！</p>',
                     unsafe_allow_html=True)
         components.html(cm_plan_complete_speech_html(bonus or CM_PLAN_COMPLETE_SPEECH,
-                                                     CM_SPEECH_SPEEDS[cm_speech_speed()][1]), height=76)
+                                                     CM_SPEECH_SPEEDS[cm_speech_speed()][1], melody), height=76)
         if st.button("とじる", key="cm_plan_complete_close"):
             st.rerun()
     try:
@@ -4077,7 +4106,10 @@ const map=document.getElementById('map');
 let broken={};   // 路線ごとの、故障している本数（走らない）
 // work＝全部の電車が走った時間の合計（秒）。asOf＝それを数えた時刻。そこから先は「走っている本数 × たった時間」で増える。
 let owned={},work=0,asOf=0,working=0,started=false,trains=[],sid='';
-const worked=()=>work+working*Math.max(0,Date.now()/1000-asOf);
+// 運転士を雇っている間は、走った時間を2回数える（ニコリン2倍）。bonus＝これまでの上乗せ分、driverUntil＝運転士の期限。
+let bonus=0,driverUntil=0;
+const boost=()=>Date.now()/1000<driverUntil?2:1;
+const worked=()=>{const now=Date.now()/1000;return work+bonus+working*Math.max(0,now-asOf)+working*Math.max(0,Math.min(now,driverUntil)-asOf)};
 // 故障の表示：押すと、電車ルーレットの画面の、その路線の故障した電車まで移る。
 function fixButton(key,out){
  const b=document.createElement('button');b.type='button';b.className='fix';
@@ -4146,13 +4178,13 @@ function build(){
   const chip=document.createElement('i');chip.style.background=n?color:'#cfd8d4';
   const label=document.createElement('span');label.textContent=name;
   const detail=document.createElement('em');
-  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.innerHTML='1か<ruby>月<rt>げつ</rt></ruby>で <ruby>金<rt>きん</rt></ruby>😊 <ruby>約<rt>やく</rt></ruby>'+n+'<ruby>枚<rt>まい</rt></ruby>ぶん';const have=document.createElement('span');have.innerHTML='<ruby>走<rt>はし</rt></ruby>っている ';detail.append(have,count,got);if(out)detail.append(fixButton(key,out))}
+  if(n){const count=document.createElement('b');count.textContent=n+'本';const got=document.createElement('u');got.innerHTML='1か<ruby>月<rt>げつ</rt></ruby>で <ruby>金<rt>きん</rt></ruby>😊 <ruby>約<rt>やく</rt></ruby>'+n*boost()+'<ruby>枚<rt>まい</rt></ruby>ぶん';const have=document.createElement('span');have.innerHTML='<ruby>走<rt>はし</rt></ruby>っている ';detail.append(have,count,got);if(out)detail.append(fixButton(key,out))}
   else if(out)detail.append(fixButton(key,out));
   else detail.innerHTML='まだ '+MOTSU+'っていない';
   li.append(chip,label,detail);list.append(li);
  }
  document.getElementById('running').textContent=(running+stopped)+'本';
- document.getElementById('monthly').innerHTML=running?'1か<ruby>月<rt>げつ</rt></ruby>で <ruby>金<rt>きん</rt></ruby>😊 <ruby>約<rt>やく</rt></ruby>'+running+'<ruby>枚<rt>まい</rt></ruby>ぶん':'';
+ document.getElementById('monthly').innerHTML=running?'1か<ruby>月<rt>げつ</rt></ruby>で <ruby>金<rt>きん</rt></ruby>😊 <ruby>約<rt>やく</rt></ruby>'+running*boost()+'<ruby>枚<rt>まい</rt></ruby>ぶん'+(boost()>1?'（<ruby>運転士<rt>うんてんし</rt></ruby>で 2<ruby>倍<rt>ばい</rt></ruby>）':''):'';
  frame();
 }
 function arrive(train,station,x,y){
@@ -4267,7 +4299,7 @@ const YOMI={'高尾':'たかお','八王子':'はちおうじ','立川':'たち�
 '池袋':'いけぶくろ','高田馬場':'たかだのばば','渋谷':'しぶや','恵比寿':'えびす','目黒':'めぐろ','大崎':'おおさき','品川':'しながわ','浜松町':'はままつちょう','新橋':'しんばし','有楽町':'ゆうらくちょう','秋葉原':'あきはばら','上野':'うえの','日暮里':'にっぽり','西日暮里':'にしにっぽり','田端':'たばた','巣鴨':'すがも',
 '赤羽':'あかばね','王子':'おうじ','蒲田':'かまた','大井町':'おおいまち','西大井':'にしおおい','小岩':'こいわ','錦糸町':'きんしちょう','練馬':'ねりま','石神井公園':'しゃくじいこうえん','ひばりヶ丘':'ひばりがおか','清瀬':'きよせ','上石神井':'かみしゃくじい','田無':'たなし','小平':'こだいら','東村山':'ひがしむらやま',
 '山手線':'やまのてせん','中央線':'ちゅうおうせん','中央・総武線':'ちゅうおう・そうぶせん','京浜東北線':'けいひんとうほくせん','湘南新宿ライン':'しょうなんしんじゅくライン','相鉄線':'そうてつせん','西武線':'せいぶせん'};
-const WISH_MAX=3,CAR_ROWS=8;
+const CAR_ROWS=8;let WISH_MAX=3;   // 駅長を雇っている間は5件
 const rich=s=>s.replace(/\{([^|}]+)\|([^}]+)\}/g,'<ruby>$1<rt>$2</rt></ruby>');
 const kana=s=>s.replace(/\{([^|}]+)\|([^}]+)\}/g,'$2');
 const named=n=>YOMI[n]?'<ruby>'+n+'<rt>'+YOMI[n]+'</rt></ruby>':n;
@@ -4486,7 +4518,7 @@ addEventListener('message',event=>{
  const args=event.data.args||{};
  if(started&&args.sid===sid){resize();return}   // 同じ内容の再描画では、走っている電車をそのままにする
  started=true;sid=String(args.sid||'');owned=args.owned||{};broken=args.broken||{};
- work=Number(args.work_seconds)||0;asOf=Number(args.as_of)||Date.now()/1000;working=0;
+ work=Number(args.work_seconds)||0;asOf=Number(args.as_of)||Date.now()/1000;working=0;bonus=Number(args.bonus_seconds)||0;driverUntil=Number(args.driver_until)||0;WISH_MAX=Number(args.wish_max)||3;
  for(const key in owned)working+=Number(owned[key])||0;
  fleet=args.trains||{};melodies=args.melodies||{};wishSeed=Number(args.wish_seed)||0;wishDone=new Set((args.wish_done||[]).map(Number));wishGold=Number(args.wish_gold)||0;wishStage='list';wishOpen=-1;
  build();showNews(args.added_today||{},Number(args.news_until)||0);showIncidents();showWishes();show();place();resize();
@@ -4598,7 +4630,10 @@ def render_train_map(profile):
                      'work_seconds': safe_int(fleet.get('work_seconds')), 'as_of': float(fleet.get('as_of') or time.time()),
                      # おねがい：今日どれを出すかを決める種（学習者と日付で決まる）、今日かなえた番号、これまでにかなえた数（＝金ニコリン）
                      'wish_seed': int(hashlib.sha256(f'{profile}:{jst_now.date().isoformat()}'.encode()).hexdigest()[:8], 16),
-                     'wish_done': [safe_int(x) for x in (fleet.get('wishes_today') or [])][:3],
+                     'wish_done': [safe_int(x) for x in (fleet.get('wishes_today') or [])][:5],
+                     # 雇っている人：駅長がいればお願いは1日5件。運転士がいれば、走った時間の上乗せ分と期限。
+                     'wish_max': 5 if any(isinstance(h, dict) and h.get('role') == 'stationmaster' for h in (overview.get('hires') or [])) else 3,
+                     'bonus_seconds': safe_int(fleet.get('bonus_seconds')), 'driver_until': float(fleet.get('driver_until') or 0),
                      'wish_gold': safe_int(fleet.get('wishes_total'))}
         except Exception as exc:
             cm_diag_record('operation', 'cm_train_map_load', status='error', error=exc)
@@ -4615,6 +4650,7 @@ def render_train_map(profile):
         sid=state['sid'], owned=state['owned'], broken=state['broken'], work_seconds=state['work_seconds'], as_of=state['as_of'],
         added_today=state['added_today'], news_until=state['news_until'],
         wish_seed=state['wish_seed'], wish_done=state['wish_done'], wish_gold=state['wish_gold'], trains=state['trains'], melodies=state['melodies'],
+        wish_max=state['wish_max'], bonus_seconds=state['bonus_seconds'], driver_until=state['driver_until'],
         key='cm_train_map_' + state['sid'], default=None)
     # おねがいを かなえたとき：記録する（画面はそのまま。金ニコリンは画面がもう足している）。
     wish = event.get('wish') if isinstance(event, dict) else None
@@ -4627,7 +4663,7 @@ def render_train_map(profile):
             if not valid:
                 raise ValueError('invalid wish')
             result = cm_train_request('cm_train_wish_done_v1', profile, p_wish=wish['id'], p_lines=lines)
-            state['wish_done'] = [safe_int(x) for x in (result.get('today') or [])][:3]
+            state['wish_done'] = [safe_int(x) for x in (result.get('today') or [])][:5]
             state['wish_gold'] = safe_int(result.get('total'))
         except Exception as exc:
             cm_diag_record('operation', 'cm_train_wish_done', status='error', error=exc)
@@ -4646,16 +4682,37 @@ def render_train_map(profile):
 
 
 # 雇う（2027-01-02 追加）：金メダルを前払いして、1か月（30日）働いてくれる人を雇う。
+# ・車掌（conductor）：金メダル5枚。雇っている間に「きょうやること」を全部終えた日に、金メダルをもう1枚（「掌」のメダル）。
+#   全部クリアのお祝いの画面に「掌」のメダルを足し、発車メロディーを1曲流す（cm_show_plan_complete）。
+# ・駅長（stationmaster）：金メダル10枚。マップの「今日のお願い」が1日3件から5件に増える。
+# ・運転士（driver）：金メダル100枚。雇っている間に電車が走った時間を、ニコリンを数えるときにもう1回足す（＝2倍）。
+#   上乗せの時間は cm_train_fleet_v1 の bonus_seconds、期限は driver_until。
 # ・修理の人（mechanic）：金メダル30枚。雇っている間に故障した電車（雇った時点で故障していた電車もふくむ）を、自動で直す。
 #   その間は、電車1本ごとの金メダルはかからない。同じ人を雇っている間は、重ねて雇えない（期限が切れたら、また雇える）。
 # ・保存先：cm_train_hires。雇う＝cm_train_hire_v1。直す仕事は、概要（cm_train_overview_v3）を読むたびに cm_train_hire_work_v1 がすませる。
 #   雇った人が直した修理は cm_train_repairs の hire_id つきで、金メダルを引かない。金メダルの残り＝これまでどおり概要の balances.gold（代金を引いたあと）。
 # ・人を増やすときは、ここの CM_TRAIN_HIRE_ROLES と、DBの cm_train_hires の role のチェック・cm_train_hire_v1 の代金に足す。
 CM_TRAIN_HIRE_ROLES = {
+    'conductor': {
+        'icon': '🎫', 'name': '<ruby>車掌<rt>しゃしょう</rt></ruby>', 'plain': '車掌', 'cost': 5,
+        'effect': ('「きょうやること」を <ruby>全部<rt>ぜんぶ</rt></ruby> <ruby>終<rt>お</rt></ruby>えた<ruby>日<rt>ひ</rt></ruby>に、'
+                   '<ruby>金<rt>きん</rt></ruby>メダルを もう1<ruby>枚<rt>まい</rt></ruby> <ruby>届<rt>とど</rt></ruby>けます。'),
+        'done': ('delivered', '<ruby>金<rt>きん</rt></ruby>メダルを {n}<ruby>枚<rt>まい</rt></ruby> <ruby>届<rt>とど</rt></ruby>けました。'),
+    },
+    'stationmaster': {
+        'icon': '🚉', 'name': '<ruby>駅長<rt>えきちょう</rt></ruby>', 'plain': '駅長', 'cost': 10,
+        'effect': ('マップの「<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い」が、1<ruby>日<rt>にち</rt></ruby>3<ruby>件<rt>けん</rt></ruby>から '
+                   '5<ruby>件<rt>けん</rt></ruby>に <ruby>増<rt>ふ</rt></ruby>えます。'),
+    },
     'mechanic': {
         'icon': '🔧', 'name': '<ruby>修理<rt>しゅうり</rt></ruby>の<ruby>人<rt>ひと</rt></ruby>', 'plain': '修理の人', 'cost': 30,
         'effect': ('<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>を、<ruby>自動<rt>じどう</rt></ruby>で <ruby>直<rt>なお</rt></ruby>します。'
                    '<ruby>電車<rt>でんしゃ</rt></ruby>1<ruby>本<rt>ぽん</rt></ruby>ごとの <ruby>金<rt>きん</rt></ruby>メダルは いりません。'),
+        'done': ('repaired', 'これまでに {n}<ruby>本<rt>ほん</rt></ruby> <ruby>直<rt>なお</rt></ruby>しました。'),
+    },
+    'driver': {
+        'icon': '🚃', 'name': '<ruby>運転士<rt>うんてんし</rt></ruby>', 'plain': '運転士', 'cost': 100,
+        'effect': ('<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>って もらえる ニコリンが、2<ruby>倍<rt>ばい</rt></ruby>に なります。'),
     },
 }
 
@@ -4686,7 +4743,7 @@ def render_train_hire(profile):
             days = max(1, int((until - datetime.now(timezone(timedelta(hours=9)))).total_seconds() // 86400) + 1)
             status = (f'<div style="margin-top:.4rem;padding:.4rem .6rem;border-radius:10px;background:#eaf6ef;color:#1f4a3a;font-weight:700;line-height:2">'
                       f'<ruby>雇<rt>やと</rt></ruby>っています（{until.month}<ruby>月<rt>がつ</rt></ruby>{until.day}<ruby>日<rt>にち</rt></ruby>まで・あと{days}<ruby>日<rt>にち</rt></ruby>）。'
-                      f'これまでに {safe_int(row.get("repaired"))}<ruby>本<rt>ほん</rt></ruby> <ruby>直<rt>なお</rt></ruby>しました。</div>')
+                      + (info['done'][1].format(n=safe_int(row.get(info['done'][0]))) if info.get('done') else '') + '</div>')
         else:
             status = ''
         st.markdown(
