@@ -8211,6 +8211,30 @@ def cm_track_gate_locked(menus, analysis, focus=()):
     return locked
 
 
+def cm_times_before(analysis):
+    """単元ごとの、今日より前にやり終えた回数 {(アプリ, 単元): 回数}。教材の版がちがっても同じ単元として数える。"""
+    from collections import defaultdict
+    before = defaultdict(int)
+    for (source, menu, _version), count in analysis.get('completed', {}).items():
+        before[(source, menu)] += count
+    for (source, menu, _version), count in analysis.get('today_counts', {}).items():
+        before[(source, menu)] -= count
+    return {key: max(0, count) for key, count in before.items()}
+
+
+# 初めての単元（2027-01-02）：毎日1つか2つ、新しいことを、おうちの人と一緒に習う。
+# ・きょうやることに入る「初回」（今日より前に一度もやり終えていない単元）は、1日2つまで（CM_FIRST_TIME_MAX）。
+# ・入れられる初回の単元があれば、1つは必ず入れる（時間に入らないときは、優先度のいちばん低い単元と入れ替える）。なければ入れない。
+# ・必須の単元は、初回でもこれまでどおり出す（2つの数には入れる）。残す順は、検定を学ぶの今日の1つ → 重点 → 点数の高い順。
+# ・初回の単元を「はじめる」と、「おうちの人と いっしょに やりましょう」の確認を出してから開く（cm_plan_first_html）。
+CM_FIRST_TIME_MAX = 2
+
+
+def cm_plan_first_time(item):
+    """今日が初めての単元か（今日より前に一度もやり終えていない）。回数が分からない古い予定の課題は、初回としない。"""
+    return type(item.get('times_before')) is int and item['times_before'] == 0
+
+
 def cm_plan_candidates(menus, analysis, today, focus=(), hold=()):
     from collections import defaultdict
     groups = defaultdict(list); stats = analysis['stats']; candidates = []
@@ -8290,16 +8314,10 @@ def cm_plan_candidates(menus, analysis, today, focus=(), hold=()):
             candidates.append({**m, 'duration_ms':int(duration), 'duration_basis':'measured' if measured else 'provisional',
                 'reason':reason, 'score':score, 'key':key(m), 'accuracy':ss.get('accuracy')})
     candidates.extend(cm_english_candidates(menus, analysis, today, focus))
-    # 何回目か（2027-01-02）：今日より前に、この単元をやり終えた回数（教材の版がちがっても同じ単元として数える）。
-    # きょうやることに「初回」「○回目」と出す。みまもりも同じ値（times_before）を読む。
-    from collections import defaultdict
-    before = defaultdict(int)
-    for (source, menu, _version), count in analysis.get('completed', {}).items():
-        before[(source, menu)] += count
-    for (source, menu, _version), count in analysis.get('today_counts', {}).items():
-        before[(source, menu)] -= count
+    # 何回目か（2027-01-02）：きょうやることに「初回」「○回目」と出す。みまもりも同じ値（times_before）を読む。
+    before = cm_times_before(analysis)
     for candidate in candidates:
-        candidate['times_before'] = max(0, before.get((candidate['source_app'], candidate['menu_id']), 0))
+        candidate['times_before'] = before.get((candidate['source_app'], candidate['menu_id']), 0)
         cm_medal_candidate(candidate, analysis)
         if candidate['key'][:2] in focus:
             candidate['focused'] = True
@@ -8790,6 +8808,8 @@ CM_MEDAL_BET_CSS = """<style>
 .cm-plan-bet{margin-top:8px}
 .cm-plan-bet>summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:48px;padding:6px 5px;border:1px solid #d8a93a;border-radius:11px;background:#ffe9a8;color:#6b4a00;font-size:13px;font-weight:800;line-height:1.7;text-align:center}
 .cm-plan-bet>summary::-webkit-details-marker{display:none}
+.cm-plan-first>summary{min-height:52px;border-color:#17764c;background:#17764c;color:#fff;font-size:16px}
+.cm-plan-first .cm-plan-bet-box{border-color:#c8192c}.cm-plan-first .cm-plan-bet-box>strong{display:block;color:#c8192c;font-size:19px}
 .cm-plan-bet>summary small{font-size:11px;font-weight:700}
 .cm-plan-bet>summary:focus-visible{outline:3px solid #86b5a3;outline-offset:3px}
 .cm-plan-bet-body{position:fixed;inset:0;z-index:1000000;display:flex;align-items:center;justify-content:center;padding:18px;background:#1d2b2acc}
@@ -8807,6 +8827,20 @@ CM_MEDAL_BET_CSS = """<style>
 .cm-plan-bet-choice p{margin:0 0 8px;font-size:15px;line-height:2}
 .cm-plan-bet-choice b{display:block;font-size:17px;color:#6b4a00}
 </style>"""
+
+
+def cm_plan_first_html(item, label, source, href):
+    """初めての単元の「はじめる」：押すと「おうちの人と いっしょに やりましょう」の確認が画面の中央に出て、そこから開く。
+    見た目と閉じ方は、メダルを賭ける確認（cm-plan-bet）と同じ。"""
+    return ('<details class="cm-plan-bet cm-plan-first"><summary><span>はじめる</span></summary>'
+            '<div class="cm-plan-bet-body"><div class="cm-plan-bet-box" role="dialog" aria-label="初めての単元の確認">'
+            '<strong><ruby>初<rt>はじ</rt></ruby>めての <ruby>単元<rt>たんげん</rt></ruby>です</strong>'
+            '<div class="cm-plan-bet-rule"><small>' + label + '</small></div>'
+            '<p style="margin:6px 0 10px;font-weight:700">おうちの<ruby>人<rt>ひと</rt></ruby>と いっしょに やりましょう。</p>'
+            '<a class="cm-plan-launch cm-plan-bet-go" data-menu="' + html.escape(item['menu_id'], quote=True) + '" data-source="' + html.escape(item['source_app'], quote=True)
+            + '" aria-label="' + source + '・' + label + 'をおうちの人とはじめる" href="' + html.escape(href, quote=True)
+            + '" target="_blank" rel="noopener noreferrer"><span>おうちの<ruby>人<rt>ひと</rt></ruby>と はじめる <span aria-hidden="true">↗</span></span></a>'
+            '<div class="cm-plan-bet-no" role="button" tabindex="0">あとで やる</div></div></div></details>')
 
 
 def cm_medal_bet_html(item, bet, links, label, bets):
@@ -8844,6 +8878,9 @@ def cm_medal_bet_html(item, bet, links, label, bets):
             '<small>' + ' '.join(CM_BET_STAKE_NAMES[stake][0] + str(bets.get(stake, 0)) + mai for stake in stakes) + '</small></summary>'
             '<div class="cm-plan-bet-body"><div class="cm-plan-bet-box" role="dialog" aria-label="メダルを賭ける確認">'
             '<strong>メダルを' + kake + 'ますか？</strong>'
+            + ('<p style="margin:2px 0 6px;color:#c8192c;font-weight:800"><ruby>初<rt>はじ</rt></ruby>めての <ruby>単元<rt>たんげん</rt></ruby>です。'
+               'おうちの<ruby>人<rt>ひと</rt></ruby>と いっしょに やりましょう。</p>'
+               if cm_plan_first_time(item) and not safe_int(item.get('completed_count')) and not item.get('done') else '') +
             '<div class="cm-plan-bet-rule"><small>' + kake + 'たメダルは <ruby>戻<rt>もど</rt></ruby>りません。<br>'
             '<ruby>途中<rt>とちゅう</rt></ruby>でやめると、<ruby>報酬<rt>ほうしゅう</rt></ruby>も もらえません。</small></div>'
             + choices +
@@ -10734,6 +10771,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             counts[key] = item['repetitions']
             committed[key[0]] = committed.get(key[0], 0) + item['duration_ms'] * item['repetitions']
 
+    times_before = cm_times_before(analysis)
     # Required units: always one card per day, regardless of balance, exclusion, age range or time.
     missing_required = required - {(menu['source_app'], menu['menu_id']) for menu in required_menus}
     for menu in ([] if day_complete else required_menus):
@@ -10754,6 +10792,7 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         counts[key] = repetitions
         committed[source] = committed.get(source, 0) + assigned_ms
         items[key] = {**menu, 'key': key, 'required': True, 'focused': key[:2] in priority,
+            'times_before': times_before.get(key[:2], 0),
             'reason': '必須単元の練習', 'duration_ms': duration,
             'duration_basis': 'measured' if measured else 'provisional',
             'repetitions': repetitions, 'completed_count': existing['completed_count'] if existing else 0,
@@ -10771,6 +10810,12 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         if review_item['source_app'] in enabled_sources:
             committed[review_item['source_app']] = committed.get(review_item['source_app'], 0) + review_item['duration_ms']
     eligible_sources = {candidate['source_app'] for candidate in candidates}
+    # 初めての単元は1日2つまで。もう入っている数（前からの課題・必須）を引いた残りだけ、優先度の高い順に候補に残す。
+    first_room = max(0, CM_FIRST_TIME_MAX - sum(1 for item in items.values() if cm_plan_first_time(item)))
+    first_keep = {candidate['key'] for candidate in sorted(
+        (c for c in candidates if cm_plan_first_time(c) and c['key'] not in items),
+        key=lambda c: (not c.get('daily_mix'), not c.get('focused'), -c['score'], c['key']))[:first_room]}
+    candidates = [c for c in candidates if not cm_plan_first_time(c) or c['key'] in items or c['key'] in first_keep]
     # 重点（と、ときどき「次の級へ」）を先に入れ、残りの時間だけをこれまでどおり教科の配分で選ぶ。
     reserved = [] if day_complete else cm_plan_reserve(candidates, set(items), committed, target, balance,
                                                        analysis['stats'], today, next_keys)
@@ -10804,6 +10849,18 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             selected.append({**candidate, 'repetitions': 1})
             covered_subjects.add(subject)
             used_ms += candidate['duration_ms']
+    # 初めての単元が1つも入っていない日は、入れられるもの（いちばん優先度の高い1つ）を入れる。
+    # 時間に入らないときは、選んだ中で優先度のいちばん低い単元（重点・検定を学ぶの今日の1つ以外）と入れ替える。
+    if not day_complete and first_keep and not any(cm_plan_first_time(row) for row in list(items.values()) + selected):
+        fresh = min((c for c in candidates if c['key'] in first_keep),
+                    key=lambda c: (not c.get('daily_mix'), not c.get('focused'), -c['score'], c['key']), default=None)
+        if fresh:
+            if used_ms + fresh['duration_ms'] > selection_ms:
+                swap = min((c for c in selected if not c.get('focused') and not c.get('daily_mix')),
+                           key=lambda c: (c['score'], c['key']), default=None)
+                if swap:
+                    selected.remove(swap)
+            selected.append({**fresh, 'repetitions': 1})
     for candidate in selected:
         key = candidate['key']
         existing = items.get(key) or reusable.get(key)
@@ -10896,6 +10953,9 @@ def cm_plan_items_html(items, links=None, *, closed=False, bets=None, bet_links=
         if item.get('plan_item_id') in links:
             button_label='再チャレンジ' if retry else ('つづける' if count else 'はじめる')
             action='<a class="cm-plan-launch'+(' cm-plan-retry' if retry else '')+'" data-menu="'+html.escape(item['menu_id'],quote=True)+'" data-source="'+html.escape(item['source_app'])+'" aria-label="'+source+'・'+label+'を'+button_label+'" href="'+html.escape(links[item['plan_item_id']],quote=True)+'" target="_blank" rel="noopener noreferrer">'+button_label+('' if retry else ' <span aria-hidden="true">↗</span>')+'</a>'
+            # 初めての単元は、開く前に「おうちの人と いっしょに」の確認を出す（まだ1回もやっていない間だけ）。
+            if cm_plan_first_time(item) and not count and not done:
+                action=cm_plan_first_html(item,label,source,links[item['plan_item_id']])
         elif done:
             action=''
         elif closed:
