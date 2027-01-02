@@ -3360,6 +3360,19 @@ CM_TRAIN_STYLE = """<style>
 .st-key-cm_train_views [data-testid=stHorizontalBlock]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem}
 .st-key-cm_train_views [data-testid=stColumn]{min-width:0;width:100%!important}
 .st-key-cm_train_views button{min-height:44px;padding:.25rem .4rem}
+:is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]){padding:.55rem .7rem;border:1px solid #e0e7ee;border-radius:14px;background:#fff;gap:.35rem}
+[class*="st-key-cm_hire_have_"]{border-color:#b9d6c8!important;background:#f3faf6!important}
+:is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]) [data-testid=stHorizontalBlock]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;align-items:center}
+:is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]) [data-testid=stColumn]{min-width:0;width:100%!important}
+:is([class*="st-key-cm_hire_card_"],[class*="st-key-cm_hire_have_"]) button{min-height:44px;padding:.2rem .8rem;white-space:nowrap}
+[class*="st-key-cm_hire_ask_"] [data-testid=stHorizontalBlock]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cm-hire{display:grid;grid-template-columns:2.4rem minmax(0,1fr);column-gap:.55rem;align-items:center;line-height:1.9}
+.cm-hire i{font-style:normal;font-size:1.7rem;text-align:center}
+.cm-hire b{display:block;font-size:1.05rem}.cm-hire span{display:block;font-size:.9rem;color:#445468}
+.cm-hire-on{padding:.25rem .6rem;border-radius:999px;background:#17764c;color:#fff;font-size:.85rem;font-weight:800;line-height:1.9;white-space:nowrap;text-align:center}
+.cm-hire-note{margin:.35rem 0 .1rem;font-size:.9rem;font-weight:700;color:#1f4a3a;line-height:2.3}
+.cm-hire-top{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;margin:0 0 .4rem;line-height:2}
+.cm-hire-top b{font-size:1.1rem}.cm-hire-top span{font-size:.85rem;color:#68778a}
 .st-key-cm_navigation [data-testid=stColumn],.st-key-cm_train_buttons [data-testid=stColumn]{
   min-width:0;width:100%!important
 }
@@ -4695,31 +4708,28 @@ def render_train_map(profile):
 CM_TRAIN_HIRE_ROLES = {
     'conductor': {
         'icon': '🎫', 'name': '<ruby>車掌<rt>しゃしょう</rt></ruby>', 'plain': '車掌', 'cost': 5,
-        'effect': ('「きょうやること」を <ruby>全部<rt>ぜんぶ</rt></ruby> <ruby>終<rt>お</rt></ruby>えた<ruby>日<rt>ひ</rt></ruby>に、'
-                   '<ruby>金<rt>きん</rt></ruby>メダルを もう1<ruby>枚<rt>まい</rt></ruby> <ruby>届<rt>とど</rt></ruby>けます。'),
-        'done': ('delivered', '<ruby>金<rt>きん</rt></ruby>メダルを {n}<ruby>枚<rt>まい</rt></ruby> <ruby>届<rt>とど</rt></ruby>けました。'),
+        'effect': '<ruby>全部<rt>ぜんぶ</rt></ruby>クリアで <ruby>金<rt>きん</rt></ruby>メダル＋1',
+        'done': ('delivered', '<ruby>金<rt>きん</rt></ruby>メダルを {n}<ruby>枚<rt>まい</rt></ruby> <ruby>届<rt>とど</rt></ruby>けました'),
     },
     'stationmaster': {
         'icon': '🚉', 'name': '<ruby>駅長<rt>えきちょう</rt></ruby>', 'plain': '駅長', 'cost': 10,
-        'effect': ('マップの「<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い」が、1<ruby>日<rt>にち</rt></ruby>3<ruby>件<rt>けん</rt></ruby>から '
-                   '5<ruby>件<rt>けん</rt></ruby>に <ruby>増<rt>ふ</rt></ruby>えます。'),
+        'effect': 'お<ruby>願<rt>ねが</rt></ruby>いが 1<ruby>日<rt>にち</rt></ruby>5<ruby>件<rt>けん</rt></ruby>に',
     },
     'mechanic': {
         'icon': '🔧', 'name': '<ruby>修理<rt>しゅうり</rt></ruby>の<ruby>人<rt>ひと</rt></ruby>', 'plain': '修理の人', 'cost': 30,
-        'effect': ('<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>を、<ruby>自動<rt>じどう</rt></ruby>で <ruby>直<rt>なお</rt></ruby>します。'
-                   '<ruby>電車<rt>でんしゃ</rt></ruby>1<ruby>本<rt>ぽん</rt></ruby>ごとの <ruby>金<rt>きん</rt></ruby>メダルは いりません。'),
-        'done': ('repaired', 'これまでに {n}<ruby>本<rt>ほん</rt></ruby> <ruby>直<rt>なお</rt></ruby>しました。'),
+        'effect': '<ruby>故障<rt>こしょう</rt></ruby>を <ruby>自動<rt>じどう</rt></ruby>で <ruby>直<rt>なお</rt></ruby>す',
+        'done': ('repaired', '{n}<ruby>本<rt>ほん</rt></ruby> <ruby>直<rt>なお</rt></ruby>しました'),
     },
     'driver': {
         'icon': '🚃', 'name': '<ruby>運転士<rt>うんてんし</rt></ruby>', 'plain': '運転士', 'cost': 100,
-        'effect': ('<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>って もらえる ニコリンが、2<ruby>倍<rt>ばい</rt></ruby>に なります。'),
+        'effect': 'ニコリンが 2<ruby>倍<rt>ばい</rt></ruby>',
     },
 }
 
 
 def render_train_hire(profile):
+    """雇う：1人を1行のカードで出す（絵・名前・効果の一言・右に「○枚で雇う」）。雇っている人は緑のカードで「あと○日」。"""
     from uuid import uuid4
-    st.markdown('<div class="cm-page-heading">人を雇う</div>', unsafe_allow_html=True)
     notice = st.session_state.pop('cm_train_hire_notice', None)
     try:
         overview = cm_train_request('cm_train_overview_v3', profile)
@@ -4731,57 +4741,61 @@ def render_train_hire(profile):
         return
     gold = safe_int((overview.get('balances') or {}).get('gold'))
     hired = {str(row.get('role')): row for row in (overview.get('hires') or []) if isinstance(row, dict)}
+    st.markdown('<div class="cm-hire-top"><b><ruby>人<rt>ひと</rt></ruby>を <ruby>雇<rt>やと</rt></ruby>う</b>'
+                f'<span>1か<ruby>月<rt>げつ</rt></ruby>・<ruby>前払<rt>まえばら</rt></ruby>い ／ <ruby>金<rt>きん</rt></ruby>メダル {gold}<ruby>枚<rt>まい</rt></ruby></span></div>',
+                unsafe_allow_html=True)
     if notice:
         (st.success if notice[0] == 'ok' else cm_error)(notice[1])
-    st.markdown(f'<div style="margin:0 0 .5rem;font-size:1rem;line-height:2"><ruby>持<rt>も</rt></ruby>っている <ruby>金<rt>きん</rt></ruby>メダル：'
-                f'<b>{gold}<ruby>枚<rt>まい</rt></ruby></b></div>', unsafe_allow_html=True)
     asking = st.session_state.get('cm_train_hire_ask')
+    now = datetime.now(timezone(timedelta(hours=9)))
     for role, info in CM_TRAIN_HIRE_ROLES.items():
         row = hired.get(role)
-        if row:
-            until = datetime.fromtimestamp(float(row.get('expires_at') or 0), timezone(timedelta(hours=9)))
-            days = max(1, int((until - datetime.now(timezone(timedelta(hours=9)))).total_seconds() // 86400) + 1)
-            status = (f'<div style="margin-top:.4rem;padding:.4rem .6rem;border-radius:10px;background:#eaf6ef;color:#1f4a3a;font-weight:700;line-height:2">'
-                      f'<ruby>雇<rt>やと</rt></ruby>っています（{until.month}<ruby>月<rt>がつ</rt></ruby>{until.day}<ruby>日<rt>にち</rt></ruby>まで・あと{days}<ruby>日<rt>にち</rt></ruby>）。'
-                      + (info['done'][1].format(n=safe_int(row.get(info['done'][0]))) if info.get('done') else '') + '</div>')
-        else:
-            status = ''
-        st.markdown(
-            '<div style="margin:.3rem 0;padding:.7rem .8rem;border:1px solid #e0e7ee;border-radius:14px;background:#fff;line-height:2">'
-            f'<div style="font-size:1.1rem;font-weight:800">{info["icon"]} {info["name"]}</div>'
-            f'<div style="font-weight:700;color:#8a5a00">1か<ruby>月<rt>げつ</rt></ruby> <ruby>金<rt>きん</rt></ruby>メダル {info["cost"]}<ruby>枚<rt>まい</rt></ruby>（<ruby>前払<rt>まえばら</rt></ruby>い）</div>'
-            f'<div>{info["effect"]}</div>{status}</div>', unsafe_allow_html=True)
-        if row:
-            continue
-        if gold < info['cost']:
-            st.caption(f'金メダルが あと {info["cost"] - gold}枚 あると、雇えます。')
-        elif asking and asking.get('role') == role and asking.get('profile') == profile:
-            st.markdown(f'<div style="font-weight:800;line-height:2">{info["name"]}を <ruby>雇<rt>やと</rt></ruby>いますか？ '
-                        f'<ruby>金<rt>きん</rt></ruby>メダルを {info["cost"]}<ruby>枚<rt>まい</rt></ruby> <ruby>使<rt>つか</rt></ruby>います。</div>', unsafe_allow_html=True)
-            yes, no = st.columns(2, gap='small')
-            with yes:
-                if cm_button('はい、雇う', key='cm_train_hire_yes_' + role, use_container_width=True, type='primary'):
-                    st.session_state.pop('cm_train_hire_ask', None)
-                    try:
-                        result = cm_train_request('cm_train_hire_v1', profile, p_role=role, p_request_id=asking['id'])
-                        state = result.get('status') if isinstance(result, dict) else None
-                    except Exception as exc:
-                        cm_diag_record('operation', 'cm_train_hire', status='error', error=exc)
-                        state = 'error'
-                    st.session_state['cm_train_hire_notice'] = {
-                        'ok': ('ok', f'{info["icon"]} {info["plain"]}を 雇いました。金メダルを {info["cost"]}枚 使いました。'),
-                        'already': ('error', 'もう 雇っています。'),
-                        'no_medal': ('error', '金メダルが 足りません。'),
-                    }.get(state, ('error', '雇えませんでした。もう一度 ためしてください。'))
+        ask = bool(not row and asking and asking.get('role') == role and asking.get('profile') == profile and gold >= info['cost'])
+        about = f'<div class="cm-hire"><i>{info["icon"]}</i><div><b>{info["name"]}</b><span>{info["effect"]}</span></div></div>'
+        with st.container(key=f'cm_hire_have_{role}' if row else f'cm_hire_card_{role}'):
+            if ask:
+                st.markdown(about, unsafe_allow_html=True)
+                st.markdown(f'<div class="cm-hire-note"><ruby>金<rt>きん</rt></ruby>メダルを {info["cost"]}<ruby>枚<rt>まい</rt></ruby> <ruby>使<rt>つか</rt></ruby>います。'
+                            '<ruby>雇<rt>やと</rt></ruby>いますか？</div>', unsafe_allow_html=True)
+                with st.container(key=f'cm_hire_ask_{role}'):
+                    yes, no = st.columns(2, gap='small')
+                    with yes:
+                        if cm_button('はい', key='cm_train_hire_yes_' + role, use_container_width=True, type='primary'):
+                            st.session_state.pop('cm_train_hire_ask', None)
+                            try:
+                                result = cm_train_request('cm_train_hire_v1', profile, p_role=role, p_request_id=asking['id'])
+                                state = result.get('status') if isinstance(result, dict) else None
+                            except Exception as exc:
+                                cm_diag_record('operation', 'cm_train_hire', status='error', error=exc)
+                                state = 'error'
+                            st.session_state['cm_train_hire_notice'] = {
+                                'ok': ('ok', f'{info["icon"]} {info["plain"]}を 雇いました。'),
+                                'already': ('error', 'もう 雇っています。'),
+                                'no_medal': ('error', '金メダルが 足りません。'),
+                            }.get(state, ('error', '雇えませんでした。もう一度 ためしてください。'))
+                            st.rerun()
+                    with no:
+                        if cm_button('やめる', key='cm_train_hire_no_' + role, use_container_width=True):
+                            st.session_state.pop('cm_train_hire_ask', None)
+                            st.rerun()
+                continue
+            left, right = st.columns([3, 1], gap='small')
+            with left:
+                st.markdown(about, unsafe_allow_html=True)
+            with right:
+                if row:
+                    until = datetime.fromtimestamp(float(row.get('expires_at') or 0), timezone(timedelta(hours=9)))
+                    days = max(1, int((until - now).total_seconds() // 86400) + 1)
+                    st.markdown(f'<div class="cm-hire-on">あと{days}<ruby>日<rt>にち</rt></ruby></div>', unsafe_allow_html=True)
+                elif gold < info['cost']:
+                    cm_button(f'あと{info["cost"] - gold}枚', key='cm_train_hire_' + role, disabled=True)
+                elif cm_button(f'{info["cost"]}枚で雇う', key='cm_train_hire_' + role, type='primary'):
+                    # 同じ押下が2回届いても、雇うのは1回（番号で見分ける）
+                    st.session_state['cm_train_hire_ask'] = {'profile': profile, 'role': role, 'id': str(uuid4())}
                     st.rerun()
-            with no:
-                if cm_button('やめる', key='cm_train_hire_no_' + role, use_container_width=True):
-                    st.session_state.pop('cm_train_hire_ask', None)
-                    st.rerun()
-        elif cm_button(f'金メダル{info["cost"]}枚で 雇う', key='cm_train_hire_' + role, use_container_width=True, type='primary'):
-            # 同じ押下が2回届いても、雇うのは1回（番号で見分ける）
-            st.session_state['cm_train_hire_ask'] = {'profile': profile, 'role': role, 'id': str(uuid4())}
-            st.rerun()
+            if row and info.get('done'):
+                st.markdown('<div class="cm-hire-note">✔ ' + info['done'][1].format(n=safe_int(row.get(info['done'][0]))) + '</div>',
+                            unsafe_allow_html=True)
 
 
 def render_train_page(profile):
