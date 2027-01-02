@@ -24,6 +24,7 @@ Optional Streamlit Secrets:
   GEOMETRY_APP_URL = "https://...streamlit.app"
   ENGLISH_APP_URL = "https://...streamlit.app"
   GEOGRAPHY_APP_URL = "https://chokomanasocialgeography-zcrrjkj2kznmos8j28zae5.streamlit.app/"
+  DOUTOKU_APP_URL = "https://...streamlit.app"   # 道徳。設定するとホームに「あそぶ」が出る（未設定なら「じゅんび中」）
 
 Security: username/password accounts and sessions are verified server-side; launch tickets are one-time,
 service/secret keys are kept only in the Python server process.
@@ -99,6 +100,8 @@ APP_DEFINITIONS = (
     {"id": "english", "title": "えいご・ジュニア", "tag": "おとと ことばで あそぼう", "symbol": "英", "secret": "ENGLISH_APP_URL", "icon": "ABC"},
     {"id": "moji", "title": "ひらがな・カタカナ", "tag": "もじを かこう", "symbol": "字", "secret": "MOJI_APP_URL", "icon": "あア"},
     {"id": "reading", "title": "ほんのともだち", "tag": "ほんを よむ おてつだい", "symbol": "読", "secret": "READING_APP_URL", "icon": "📖"},
+    # 道徳（2027-01-03）：ホームから開けるだけ。学習記録の連携（起動チケット・メダル・時間）と「きょうやること」には入れていない。
+    {"id": "doutoku", "title": "どうとく", "tag": "えを みて はなそう", "symbol": "徳", "secret": "DOUTOKU_APP_URL", "icon": "♡"},
 )
 
 
@@ -5189,7 +5192,7 @@ def render_daily_limit_cover(cards, status):
 
 def home_cards_html(apps: list[dict], *, closed=False) -> str:
     """One native anchor per subject, kept side-by-side at phone widths."""
-    labels = {"kotoba": "こくご", "soroban": "そろばん", "geometry": "さんすう", "english": "えいご", "moji": "もじ", "reading": "どくしょ", "geography": "しゃかい・ちり"}
+    labels = {"kotoba": "こくご", "soroban": "そろばん", "geometry": "さんすう", "english": "えいご", "moji": "もじ", "reading": "どくしょ", "geography": "しゃかい・ちり", "doutoku": "どうとく"}
     icons = {
         "kotoba": '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 13c10-3 17-1 24 4 7-5 14-7 24-4v37c-9-3-16-1-24 4-8-5-15-7-24-4Z" fill="currentColor" opacity=".16"/><path d="M8 13c10-3 17-1 24 4 7-5 14-7 24-4v37c-9-3-16-1-24 4-8-5-15-7-24-4Zm24 4v37M15 25l10 3m-10 7 10 3m14-10 10-3m-10 13 10-3" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
         "soroban": '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="6" y="10" width="52" height="44" rx="5" fill="currentColor" opacity=".12"/><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 10h52v44H6ZM7 28h50M19 14v36m13-36v36m13-36v36"/></g><g fill="currentColor"><path d="m12 21 7-5 7 5-7 5Zm13 0 7-5 7 5-7 5Zm13 0 7-5 7 5-7 5ZM12 35l7-5 7 5-7 5Zm0 11 7-5 7 5-7 5Zm13-11 7-5 7 5-7 5Zm0 11 7-5 7 5-7 5Zm13-11 7-5 7 5-7 5Zm0 11 7-5 7 5-7 5Z"/></g></svg>',
@@ -5199,6 +5202,7 @@ def home_cards_html(apps: list[dict], *, closed=False) -> str:
     icons['reading'] = icons['kotoba']
     icons['geography'] = '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="m9 18 14-5 16 5 16-5v34l-16 5-16-5-14 5zM23 13v34m16-29v34" stroke="currentColor" stroke-width="3" stroke-linejoin="round" fill="none"/><circle cx="39" cy="29" r="4" fill="currentColor"/></svg>'
     icons['english'] = '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="5" y="10" width="54" height="44" rx="12" fill="currentColor" opacity=".14"/><path d="M13 45 23 20l10 25M17 36h12M39 21v24h7c10 0 10-12 0-12h-7m0-12h6c9 0 9 12 0 12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    icons['doutoku'] = '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 12h48v34H30L18 56V46H8Z" fill="currentColor" opacity=".14"/><path d="M8 12h48v34H30L18 56V46H8Z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M32 39c-9-6-12-10-12-14a6 6 0 0 1 12-2 6 6 0 0 1 12 2c0 4-3 8-12 14Z" fill="currentColor"/></svg>'
     try:
         links = {} if closed else cm_prepare_launch_links(apps)
     except (RuntimeError, ValueError):
@@ -5208,7 +5212,7 @@ def home_cards_html(apps: list[dict], *, closed=False) -> str:
     for app in apps:
         app_id = app["id"]
         label = labels.get(app_id, app["title"])
-        icon_color = {"kotoba": "#b14f43", "soroban": "#28689b", "geometry": "#886319", "english": "#76519b", "moji": "#32796e"}.get(app_id, "#287466")
+        icon_color = {"kotoba": "#b14f43", "soroban": "#28689b", "geometry": "#886319", "english": "#76519b", "moji": "#32796e", "doutoku": "#b0486b"}.get(app_id, "#287466")
         icon = icons.get(app_id, "").replace("currentColor", icon_color)
         body = (f'<span class="cm-subject-icon">{icon}</span>'
                 f'<span class="cm-subject-label">{html.escape(label)}</span>')
@@ -5222,6 +5226,9 @@ def home_cards_html(apps: list[dict], *, closed=False) -> str:
             link = app["url"]
             action = "れんけいなしで あそぶ"
             aria_label = f'{app["title"]}を学習記録の連携なしで別タブで開く'
+        if not link and app_id == "doutoku" and app["ready"]:
+            # 道徳は起動チケットを使わない（学習記録の連携がまだない）ので、アプリのURLをそのまま開く。
+            link = app["url"]
         if link:
             link = cm_with_speech_speed(link)
             cards.append(f'<a class="cm-subject cm-subject-{html.escape(app_id)}" '
@@ -11788,7 +11795,7 @@ def render_daily_plan(apps, return_event=None):
         elif panel == 'balance':
             render_plan_balance_panel()
         cached = st.session_state.get('cm_plan_snapshot')
-        ready_sources={a['id'] for a in apps if a['ready']}
+        ready_sources={a['id'] for a in apps if a['ready'] and a['id'] in CM_SOURCE_KEYS}  # 道徳など、連携のないアプリは予定に関わらせない
         try:
             settings = cm_plan_balance(refresh=refresh)
         except (RuntimeError, ValueError):
@@ -12256,7 +12263,7 @@ function init(p,d){
    const target=event.target?.closest?.('button,a');if(!target||target.disabled)return;
    const anchor=target.closest('a.cm-subject,a[href]');
    if(anchor&&(anchor.classList.contains('cm-subject')||anchor.classList.contains('cm-plan-launch')||anchor.closest('[data-testid="stLinkButton"]'))){
-    const cls=anchor.className||'';let source=anchor.getAttribute?.('data-source')||['soroban','kotoba','geometry','english','moji','reading','geography'].find(s=>cls.includes('cm-subject-'+s));
+    const cls=anchor.className||'';let source=anchor.getAttribute?.('data-source')||['soroban','kotoba','geometry','english','moji','reading','geography','doutoku'].find(s=>cls.includes('cm-subject-'+s));
     // For native link buttons, infer app ONLY from the registered fixed title labels.
     if(!source){const label=(anchor.textContent||'').trim();source=label.startsWith('そろばん')?'soroban':label.startsWith('こくご')?'kotoba':label.startsWith('さんすう')||label.startsWith('ずけい')?'geometry':label.startsWith('えいご')?'english':label.startsWith('もじ')?'moji':'app'}
     let trace;try{trace=new URL(anchor.href).searchParams.get('cm_trace')}catch{}state.add('external_app_open',source,{status:'destination_display_unmeasured',trace_id:trace||null,menu_id:anchor.getAttribute('data-menu')||null});state.persist();return;
