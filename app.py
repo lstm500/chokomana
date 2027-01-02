@@ -3977,7 +3977,7 @@ def render_train_roulette(profile):
 #   マップを開いている間だけ数えていた最初の方式（cm_train_map_sessions / cm_train_map_v1）は使っていない。
 # ・お願い（2027-01-02 追加）：マップの上に「今日のお願い」を1日3件まで出す（困っている人や荷物を、駅から駅へ運ぶ）。
 #   「運ぶ」→ 持っている電車のアイコンから、運ぶ電車を自分で選ぶ（押すとすぐ出発）→ 選んだ電車が大きく出て、路線の上を走る（画面が電車を追いかける）
-#   → お礼の言葉 → 金ニコリン1枚。お願いを1件受けるごとに、金メダルを1枚使う（2027-01-02。画面に明示。金メダルがないと受けられない。
+#   → お礼の言葉 → 金ニコリン3〜5枚（お願いの番号と日付で決まる。cm_train_wish_rewards。保存は cm_train_wish_done_v2 の p_reward）。お願いを1件受けるごとに、金メダルを1枚使う（2027-01-02。画面に明示。金メダルがないと受けられない。
 #   引くのは着いて記録するとき＝cm_train_wish_done_v1。cm_train_wishes の cost）。出発のときに、出発駅の発車メロディーを流し、曲が終わるころに着く（画面の MELODY。ない駅・路線は同じアルバムの曲を割り当てる）。
 #   音源は利用者が購入したもので、非公開の保存先（Storage の cm-train-melodies/v1/名前.mp3）に置く。公開のリポジトリには置かない。
 #   アプリは期限つきのURL（cm_train_melody_urls）を作って画面に渡す。保存先に音源がなければ、音なしで動く。
@@ -4073,7 +4073,7 @@ ruby rt{font-size:.5em}
 <svg id="map" viewBox="440 100 470 520" role="img" aria-label="東京の路線図"></svg>
 <p class="rule"><ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>は、ぜんぶ <ruby>走<rt>はし</rt></ruby>っています。<b><ruby>本数<rt>ほんすう</rt></ruby>が <ruby>多<rt>おお</rt></ruby>い <ruby>路線<rt>ろせん</rt></ruby>ほど、😊ニコリンが たくさん もらえます。</b></p>
 <ul class="lines" id="lines"></ul>
-<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>は、マップを <ruby>閉<rt>と</rt></ruby>じている<ruby>間<rt>あいだ</rt></ruby>も <ruby>走<rt>はし</rt></ruby>っています。<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>ると、<ruby>銅<rt>どう</rt></ruby>ニコリンが もらえます。たまに <ruby>銀<rt>ぎん</rt></ruby>ニコリンが <ruby>出<rt>で</rt></ruby>ます。<ruby>銅<rt>どう</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>銀<rt>ぎん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>、<ruby>銀<rt>ぎん</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>金<rt>きん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>に ランクアップします。<ruby>電車<rt>でんしゃ</rt></ruby>1<ruby>本<rt>ぽん</rt></ruby>が 1か<ruby>月<rt>げつ</rt></ruby> <ruby>走<rt>はし</rt></ruby>ると、<ruby>金<rt>きん</rt></ruby>ニコリン <ruby>約<rt>やく</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>ぶんです。<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>は、なおすまで <ruby>増<rt>ふ</rt></ruby>えません。「<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い」は、<ruby>金<rt>きん</rt></ruby>メダルを 1<ruby>枚<rt>まい</rt></ruby> <ruby>使<rt>つか</rt></ruby>って <ruby>受<rt>う</rt></ruby>けます。かなえると、<ruby>金<rt>きん</rt></ruby>ニコリンが 1<ruby>枚<rt>まい</rt></ruby> もらえます。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。「×3」は、その<ruby>路線<rt>ろせん</rt></ruby>で <ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>が 3<ruby>本<rt>ぼん</rt></ruby> <ruby>走<rt>はし</rt></ruby>っている、という<ruby>意味<rt>いみ</rt></ruby>です。3<ruby>本<rt>ぼん</rt></ruby>なら、ニコリンも 3<ruby>倍<rt>ばい</rt></ruby>の <ruby>速<rt>はや</rt></ruby>さで <ruby>増<rt>ふ</rt></ruby>えます。</p>
+<p class="note"><ruby>電車<rt>でんしゃ</rt></ruby>は、マップを <ruby>閉<rt>と</rt></ruby>じている<ruby>間<rt>あいだ</rt></ruby>も <ruby>走<rt>はし</rt></ruby>っています。<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>ると、<ruby>銅<rt>どう</rt></ruby>ニコリンが もらえます。たまに <ruby>銀<rt>ぎん</rt></ruby>ニコリンが <ruby>出<rt>で</rt></ruby>ます。<ruby>銅<rt>どう</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>銀<rt>ぎん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>、<ruby>銀<rt>ぎん</rt></ruby>100<ruby>枚<rt>まい</rt></ruby>で <ruby>金<rt>きん</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>に ランクアップします。<ruby>電車<rt>でんしゃ</rt></ruby>1<ruby>本<rt>ぽん</rt></ruby>が 1か<ruby>月<rt>げつ</rt></ruby> <ruby>走<rt>はし</rt></ruby>ると、<ruby>金<rt>きん</rt></ruby>ニコリン <ruby>約<rt>やく</rt></ruby>1<ruby>枚<rt>まい</rt></ruby>ぶんです。<ruby>故障<rt>こしょう</rt></ruby>した<ruby>電車<rt>でんしゃ</rt></ruby>は、なおすまで <ruby>増<rt>ふ</rt></ruby>えません。「<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い」は、<ruby>金<rt>きん</rt></ruby>メダルを 1<ruby>枚<rt>まい</rt></ruby> <ruby>使<rt>つか</rt></ruby>って <ruby>受<rt>う</rt></ruby>けます。かなえると、<ruby>金<rt>きん</rt></ruby>ニコリンが 3〜5<ruby>枚<rt>まい</rt></ruby> もらえます。<ruby>地図<rt>ちず</rt></ruby>の<ruby>電車<rt>でんしゃ</rt></ruby>は <ruby>路線<rt>ろせん</rt></ruby>ごとに 1<ruby>本<rt>ぽん</rt></ruby>だけ。「×3」は、その<ruby>路線<rt>ろせん</rt></ruby>で <ruby>持<rt>も</rt></ruby>っている<ruby>電車<rt>でんしゃ</rt></ruby>が 3<ruby>本<rt>ぼん</rt></ruby> <ruby>走<rt>はし</rt></ruby>っている、という<ruby>意味<rt>いみ</rt></ruby>です。3<ruby>本<rt>ぼん</rt></ruby>なら、ニコリンも 3<ruby>倍<rt>ばい</rt></ruby>の <ruby>速<rt>はや</rt></ruby>さで <ruby>増<rt>ふ</rt></ruby>えます。</p>
 <script>
 'use strict';
 const ICONS=/*ICONS*/{}/*END*/;
@@ -4321,6 +4321,8 @@ const named=n=>YOMI[n]?'<ruby>'+n+'<rt>'+YOMI[n]+'</rt></ruby>':n;
 const DENSHA='<ruby>電車<rt>でんしゃ</rt></ruby>';
 let fleet={};   // 路線ごとの、走れる電車 [[車両キー, 形式名]…]
 let medals=0;   // 持っている金メダル。お願いを1件受けるごとに1枚使う。
+let rewards=[];  // お願いの番号ごとの、もらえる金ニコリンの枚数（3〜5。その日ごとに決まる）
+const reward=id=>Math.min(5,Math.max(3,Number(rewards[id])||3));
 let wishSeed=0,wishDone=new Set(),wishGold=0,wishStage='list',wishOpen=-1,wishRoutes=[],wishCar='',wishAll=false;
 const picture=key=>'icons/'+key.replace('/','__')+'.webp';
 const cars=line=>(fleet[line]&&fleet[line].length)?fleet[line]:[];
@@ -4433,7 +4435,7 @@ function showWishes(){
   panel.append(div('','<strong><ruby>届<rt>とど</rt></ruby>けたよ！</strong>'));
   if(wishCar){const img=document.createElement('img');img.alt='';img.src=wishCar;panel.append(img)}
   const letter=div('letter');letter.append(div('','「'+rich(w[3])+'」'),btn('say','🔊',()=>say(kana(w[3]))));letter.lastChild.setAttribute('aria-label','お礼を 聞く');
-  panel.append(letter,div('prize','🥇 <ruby>金<rt>きん</rt></ruby>メダルを 1<ruby>枚<rt>まい</rt></ruby> <ruby>使<rt>つか</rt></ruby>って、😊 <ruby>金<rt>きん</rt></ruby>ニコリンを 1<ruby>枚<rt>まい</rt></ruby> もらったよ'),
+  panel.append(letter,div('prize','🥇 <ruby>金<rt>きん</rt></ruby>メダルを 1<ruby>枚<rt>まい</rt></ruby> <ruby>使<rt>つか</rt></ruby>って、😊 <ruby>金<rt>きん</rt></ruby>ニコリンを '+reward(wishOpen)+'<ruby>枚<rt>まい</rt></ruby> もらったよ'),
    btn('',left?'<ruby>次<rt>つぎ</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>いへ':'マップに <ruby>戻<rt>もど</rt></ruby>る',()=>{wishStage='list';showWishes()}));
   box.append(panel);
  }
@@ -4488,8 +4490,8 @@ function depart(route,car){
  let legNow=0,puff=0,over=false;
  const finish=()=>{
   if(over)return;over=true;
-  if(!wishDone.has(id)){wishDone.add(id);wishGold++;medals=Math.max(0,medals-1);send('streamlit:setComponentValue',{dataType:'json',value:{wish:{id,lines:route.legs.map(leg=>leg.key),train:car},t:Date.now()}})}
-  wishStage='thanks';showWishes();show();say('とどけたよ。'+kana(w[3])+'。きんメダルを 1まい つかって、きんニコリンを 1まい もらったよ');
+  if(!wishDone.has(id)){wishDone.add(id);wishGold+=reward(id);medals=Math.max(0,medals-1);send('streamlit:setComponentValue',{dataType:'json',value:{wish:{id,lines:route.legs.map(leg=>leg.key),train:car},t:Date.now()}})}
+  wishStage='thanks';showWishes();show();say('とどけたよ。'+kana(w[3])+'。きんメダルを 1まい つかって、きんニコリンを '+reward(id)+'まい もらったよ');
  };
  put(pts[0][0],pts[0][1],0);call('出発！','しゅっぱつ',pts[0][0],pts[0][1]);
  if(!RUN){finish();return}
@@ -4539,7 +4541,7 @@ addEventListener('message',event=>{
  started=true;sid=String(args.sid||'');owned=args.owned||{};broken=args.broken||{};
  work=Number(args.work_seconds)||0;asOf=Number(args.as_of)||Date.now()/1000;working=0;bonus=Number(args.bonus_seconds)||0;driverUntil=Number(args.driver_until)||0;WISH_MAX=Number(args.wish_max)||3;
  for(const key in owned)working+=Number(owned[key])||0;
- fleet=args.trains||{};melodies=args.melodies||{};medals=Number(args.gold)||0;wishSeed=Number(args.wish_seed)||0;wishDone=new Set((args.wish_done||[]).map(Number));wishGold=Number(args.wish_gold)||0;wishStage='list';wishOpen=-1;
+ fleet=args.trains||{};melodies=args.melodies||{};medals=Number(args.gold)||0;rewards=args.wish_rewards||[];wishSeed=Number(args.wish_seed)||0;wishDone=new Set((args.wish_done||[]).map(Number));wishGold=Number(args.wish_gold)||0;wishStage='list';wishOpen=-1;
  build();showNews(args.added_today||{},Number(args.news_until)||0);showIncidents();showWishes();show();place();resize();
 });
 new ResizeObserver(resize).observe(document.body);
@@ -4615,6 +4617,11 @@ def cm_train_melody_urls():
     return urls
 
 
+def cm_train_wish_rewards(profile, day):
+    """お願いの番号（0〜99）ごとの、かなえたときにもらえる金ニコリンの枚数（3〜5）。学習者と日付で決まる。"""
+    return [3 + int(hashlib.sha256(f'{profile}:{day}:wish:{index}'.encode()).hexdigest()[:8], 16) % 3 for index in range(100)]
+
+
 def cm_train_map_fleet(collection, fleet=None):
     """路線ごとの、走れる電車（故障していないもの）の [車両キー, 形式名] の列。お願いで運ぶ電車を選ぶのに使う。"""
     rows = {}
@@ -4654,7 +4661,8 @@ def render_train_map(profile):
                      'wish_max': 5 if any(isinstance(h, dict) and h.get('role') == 'stationmaster' for h in (overview.get('hires') or [])) else 3,
                      'bonus_seconds': safe_int(fleet.get('bonus_seconds')), 'driver_until': float(fleet.get('driver_until') or 0),
                      'wish_gold': safe_int(fleet.get('wishes_total')),
-                     'gold': safe_int((overview.get('balances') or {}).get('gold'))}   # 持っている金メダル（お願い1件で1枚使う）
+                     'gold': safe_int((overview.get('balances') or {}).get('gold')),
+                     'wish_rewards': cm_train_wish_rewards(profile, jst_now.date().isoformat())}   # 持っている金メダル（お願い1件で1枚使う）
         except Exception as exc:
             cm_diag_record('operation', 'cm_train_map_load', status='error', error=exc)
             cm_error('マップを読み込めませんでした。')
@@ -4669,7 +4677,7 @@ def render_train_map(profile):
     event = cm_train_map_component()(
         sid=state['sid'], owned=state['owned'], broken=state['broken'], work_seconds=state['work_seconds'], as_of=state['as_of'],
         added_today=state['added_today'], news_until=state['news_until'],
-        wish_seed=state['wish_seed'], wish_done=state['wish_done'], wish_gold=state['wish_gold'], gold=state['gold'], trains=state['trains'], melodies=state['melodies'],
+        wish_seed=state['wish_seed'], wish_done=state['wish_done'], wish_gold=state['wish_gold'], gold=state['gold'], wish_rewards=state['wish_rewards'], trains=state['trains'], melodies=state['melodies'],
         wish_max=state['wish_max'], bonus_seconds=state['bonus_seconds'], driver_until=state['driver_until'],
         key='cm_train_map_' + state['sid'], default=None)
     # おねがいを かなえたとき：記録する（画面はそのまま。金ニコリンは画面がもう足している）。
@@ -4682,7 +4690,8 @@ def render_train_map(profile):
         try:
             if not valid:
                 raise ValueError('invalid wish')
-            result = cm_train_request('cm_train_wish_done_v1', profile, p_wish=wish['id'], p_lines=lines)
+            result = cm_train_request('cm_train_wish_done_v2', profile, p_wish=wish['id'], p_lines=lines,
+                                      p_reward=(state['wish_rewards'] + [3] * 1000)[wish['id']])
             state['wish_done'] = [safe_int(x) for x in (result.get('today') or [])][:5]
             state['wish_gold'] = safe_int(result.get('total'))
             state['gold'] = safe_int(result.get('gold'))
