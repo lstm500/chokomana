@@ -3368,7 +3368,7 @@ CM_TRAIN_STYLE = """<style>
 [class*="st-key-cm_hire_ask_"] [data-testid=stHorizontalBlock]{grid-template-columns:repeat(2,minmax(0,1fr))}
 .cm-hire{display:grid;grid-template-columns:2.4rem minmax(0,1fr);column-gap:.55rem;align-items:center;line-height:1.9}
 .cm-hire i{font-style:normal;font-size:1.7rem;text-align:center}
-.cm-hire b{display:block;font-size:1.05rem}.cm-hire span{display:block;font-size:.9rem;color:#445468}
+.cm-hire b{display:block;font-size:1.1rem}.cm-hire-effect{margin:0;font-size:.92rem;color:#33445a;line-height:2.2;word-break:keep-all;overflow-wrap:anywhere}
 .cm-hire-on{padding:.25rem .6rem;border-radius:999px;background:#17764c;color:#fff;font-size:.85rem;font-weight:800;line-height:1.9;white-space:nowrap;text-align:center}
 .cm-hire-note{margin:.35rem 0 .1rem;font-size:.9rem;font-weight:700;color:#1f4a3a;line-height:2.3}
 .cm-hire-top{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;margin:0 0 .4rem;line-height:2}
@@ -4708,27 +4708,27 @@ def render_train_map(profile):
 CM_TRAIN_HIRE_ROLES = {
     'conductor': {
         'icon': '🎫', 'name': '<ruby>車掌<rt>しゃしょう</rt></ruby>', 'plain': '車掌', 'cost': 5,
-        'effect': '<ruby>全部<rt>ぜんぶ</rt></ruby>クリアで <ruby>金<rt>きん</rt></ruby>メダル＋1',
+        'effect': '「きょうやること」を <ruby>全部<rt>ぜんぶ</rt></ruby> <ruby>終<rt>お</rt></ruby>えた<ruby>日<rt>ひ</rt></ruby>に、<ruby>車掌<rt>しゃしょう</rt></ruby>が <ruby>金<rt>きん</rt></ruby>メダルを 1<ruby>枚<rt>まい</rt></ruby> くれます。',
         'done': ('delivered', '<ruby>金<rt>きん</rt></ruby>メダルを {n}<ruby>枚<rt>まい</rt></ruby> <ruby>届<rt>とど</rt></ruby>けました'),
     },
     'stationmaster': {
         'icon': '🚉', 'name': '<ruby>駅長<rt>えきちょう</rt></ruby>', 'plain': '駅長', 'cost': 10,
-        'effect': 'お<ruby>願<rt>ねが</rt></ruby>いが 1<ruby>日<rt>にち</rt></ruby>5<ruby>件<rt>けん</rt></ruby>に',
+        'effect': '<ruby>駅長<rt>えきちょう</rt></ruby>が いる<ruby>間<rt>あいだ</rt></ruby>、マップの「<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い」が 1<ruby>日<rt>にち</rt></ruby>3<ruby>件<rt>けん</rt></ruby>から 5<ruby>件<rt>けん</rt></ruby>に <ruby>増<rt>ふ</rt></ruby>えます。',
     },
     'mechanic': {
         'icon': '🔧', 'name': '<ruby>修理<rt>しゅうり</rt></ruby>の<ruby>人<rt>ひと</rt></ruby>', 'plain': '修理の人', 'cost': 30,
-        'effect': '<ruby>故障<rt>こしょう</rt></ruby>を <ruby>自動<rt>じどう</rt></ruby>で <ruby>直<rt>なお</rt></ruby>す',
+        'effect': '<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>故障<rt>こしょう</rt></ruby>したら、<ruby>修理<rt>しゅうり</rt></ruby>の<ruby>人<rt>ひと</rt></ruby>が <ruby>金<rt>きん</rt></ruby>メダルなしで <ruby>自動<rt>じどう</rt></ruby>で <ruby>直<rt>なお</rt></ruby>します。',
         'done': ('repaired', '{n}<ruby>本<rt>ほん</rt></ruby> <ruby>直<rt>なお</rt></ruby>しました'),
     },
     'driver': {
         'icon': '🚃', 'name': '<ruby>運転士<rt>うんてんし</rt></ruby>', 'plain': '運転士', 'cost': 100,
-        'effect': 'ニコリンが 2<ruby>倍<rt>ばい</rt></ruby>',
+        'effect': '<ruby>運転士<rt>うんてんし</rt></ruby>が いる<ruby>間<rt>あいだ</rt></ruby>、<ruby>電車<rt>でんしゃ</rt></ruby>が <ruby>走<rt>はし</rt></ruby>って もらえる ニコリンが 2<ruby>倍<rt>ばい</rt></ruby>に なります。',
     },
 }
 
 
 def render_train_hire(profile):
-    """雇う：1人を1行のカードで出す（絵・名前・効果の一言・右に「○枚で雇う」）。雇っている人は緑のカードで「あと○日」。"""
+    """雇う：1人を1枚のカードで出す（1行目＝絵・名前と右に「○枚で雇う」、2行目＝だれが何をするかの文）。雇っている人は緑のカードで「あと○日」。"""
     from uuid import uuid4
     notice = st.session_state.pop('cm_train_hire_notice', None)
     try:
@@ -4751,10 +4751,11 @@ def render_train_hire(profile):
     for role, info in CM_TRAIN_HIRE_ROLES.items():
         row = hired.get(role)
         ask = bool(not row and asking and asking.get('role') == role and asking.get('profile') == profile and gold >= info['cost'])
-        about = f'<div class="cm-hire"><i>{info["icon"]}</i><div><b>{info["name"]}</b><span>{info["effect"]}</span></div></div>'
+        about = f'<div class="cm-hire"><i>{info["icon"]}</i><b>{info["name"]}</b></div>'
+        effect = f'<div class="cm-hire-effect">{info["effect"]}</div>'
         with st.container(key=f'cm_hire_have_{role}' if row else f'cm_hire_card_{role}'):
             if ask:
-                st.markdown(about, unsafe_allow_html=True)
+                st.markdown(about + effect, unsafe_allow_html=True)
                 st.markdown(f'<div class="cm-hire-note"><ruby>金<rt>きん</rt></ruby>メダルを {info["cost"]}<ruby>枚<rt>まい</rt></ruby> <ruby>使<rt>つか</rt></ruby>います。'
                             '<ruby>雇<rt>やと</rt></ruby>いますか？</div>', unsafe_allow_html=True)
                 with st.container(key=f'cm_hire_ask_{role}'):
@@ -4793,6 +4794,7 @@ def render_train_hire(profile):
                     # 同じ押下が2回届いても、雇うのは1回（番号で見分ける）
                     st.session_state['cm_train_hire_ask'] = {'profile': profile, 'role': role, 'id': str(uuid4())}
                     st.rerun()
+            st.markdown(effect, unsafe_allow_html=True)
             if row and info.get('done'):
                 st.markdown('<div class="cm-hire-note">✔ ' + info['done'][1].format(n=safe_int(row.get(info['done'][0]))) + '</div>',
                             unsafe_allow_html=True)
