@@ -3935,7 +3935,8 @@ def render_train_roulette(profile):
 #   マップを開いている間だけ数えていた最初の方式（cm_train_map_sessions / cm_train_map_v1）は使っていない。
 # ・お願い（2027-01-02 追加）：マップの上に「今日のお願い」を1日3件まで出す（困っている人や荷物を、駅から駅へ運ぶ）。
 #   「運ぶ」→ 持っている電車のアイコンから、運ぶ電車を自分で選ぶ（押すとすぐ出発）→ 選んだ電車が大きく出て、路線の上を走る（画面が電車を追いかける）
-#   → お礼の言葉 → 金ニコリン1枚。乗りかえは1回まで（乗りかえ駅で、次の路線の代表の電車に替わる）。
+#   → お礼の言葉 → 金ニコリン1枚。出発のときに、出発駅の発車メロディー（駅ごとのオリジナル曲。画面の jingle）を流し、曲が終わるころに着く。
+#   乗りかえは1回まで（乗りかえ駅で、次の路線の代表の電車に替わる）。
 #   使う路線は、電車ルーレットに電車がある路線だけ（地下鉄は電車がないので使わない）。その路線の電車を持っていない（故障中もふくむ）お願いは
 #   鍵がかかり、「ルーレットへ」を出す（鍵つきは1日1件まで）。
 #   お願いの中身は画面の WISHES（番号＝並び順。途中に足したり消したりすると、その日の分がずれるので、足すときは最後に）。
@@ -4362,6 +4363,41 @@ function showWishes(){
  }
  resize();
 }
+// 発車メロディー：駅ごとに決まる、このアプリだけのオリジナルの短い曲（4小節）。駅名から毎回同じ曲ができる。
+// 実在の駅の発車メロディーは著作権のある曲なので、使っていない（音をまねて入れることもしない）。戻り値は曲の長さ（秒）。
+let audio=null;
+function jingle(station){
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return 0;
+  audio=audio||new AC();if(audio.state==='suspended')audio.resume();
+  let seed=7;for(const ch of station)seed=(Math.imul(seed,31)+ch.codePointAt(0))>>>0;
+  const r=rng(seed),pick=a=>a[Math.floor(r()*a.length)];
+  const root=523.25*Math.pow(2,pick([-5,-3,-2,0,2,4])/12),beat=60/pick([112,118,124,130]);
+  const S=[0,2,4,7,9,12,14,16,19];   // 長調の5つの音（2オクターブ弱）
+  const RH=[[1,1,2],[1,1,1,1],[2,1,1],[1.5,.5,1,1],[.5,.5,1,2],[1,.5,.5,1,1],[1.5,.5,2]];
+  const out=audio.createGain(),echo=audio.createDelay(),back=audio.createGain();
+  out.gain.value=.3;echo.delayTime.value=beat*.75;back.gain.value=.22;
+  out.connect(audio.destination);out.connect(echo);echo.connect(back);back.connect(out);
+  const t0=audio.currentTime+.06;
+  const tone=(f,at,len,vol,type)=>{
+   const g=audio.createGain(),end=t0+at+Math.max(.5,len*1.7);
+   g.gain.setValueAtTime(.0001,t0+at);g.gain.exponentialRampToValueAtTime(vol,t0+at+.012);g.gain.exponentialRampToValueAtTime(.0001,end);g.connect(out);
+   for(const [mul,amp,kind] of type==='bass'?[[1,1,'triangle']]:[[1,1,'sine'],[2,.28,'sine'],[4,.07,'triangle']]){
+    const o=audio.createOscillator(),a=audio.createGain();o.type=kind;o.frequency.value=f*mul;a.gain.value=amp;o.connect(a);a.connect(g);o.start(t0+at);o.stop(end+.05);
+   }
+  };
+  const note=i=>root*Math.pow(2,S[Math.max(0,Math.min(S.length-1,i))]/12);
+  const first=pick(RH),steps=first.map(()=>pick([-2,-1,-1,1,1,2]));
+  let at=0,i=pick([2,3,4]);
+  const bar=(rhythm,moves)=>{rhythm.forEach((len,n)=>{i=Math.max(0,Math.min(S.length-1,i+moves[n]));tone(note(i),at*beat,len*beat,.5);at+=len})};
+  bar(first,steps);                                   // 1小節目
+  i=Math.max(1,Math.min(6,i+pick([-1,1])));bar(first,steps);   // 2小節目：同じ形を、高さを変えてくり返す
+  const third=pick(RH);bar(third,third.map(()=>pick([-2,-1,1,1,2])));   // 3小節目：新しい形
+  [[2,1],[4,1],[5,2]].forEach(([deg,len])=>{tone(note(deg),at*beat,len*beat*(len>1?1.6:1),.55);at+=len});   // 4小節目：主音に上がって終わる
+  [0,-3,-7,-5].forEach((semi,n)=>tone(root/2*Math.pow(2,semi/12),n*4*beat,4*beat,.16,'bass'));   // 低い音（小節ごと）
+  return at*beat+1.2;
+ }catch(e){return 0}
+}
 const CAR_NONE='-';
 // 出発：選んだ電車を大きく出して、路線の上を走らせる（画面は電車を追いかける）。着いたら記録する。
 function depart(route,car){
@@ -4403,7 +4439,10 @@ function depart(route,car){
  const call=(text,yomi,x,y)=>{shoutMain.textContent=text;shoutYomi.textContent=yomi;shoutMain.setAttribute('x',x);shoutMain.setAttribute('y',y-LIFT-R-4*u);shoutYomi.setAttribute('x',x);shoutYomi.setAttribute('y',y-LIFT-R-11.6*u);shout.setAttribute('opacity',1)};
  const put=(x,y,bob)=>{train.setAttribute('transform','translate('+x.toFixed(1)+','+(y-LIFT+bob).toFixed(1)+')');camera(x,y)};
  const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
- const HOLD=700,RUN=still?0:Math.min(8000,Math.max(3600,total*16)),began=performance.now();
+ // 出発駅の発車メロディーを流す。電車は、曲が終わるころに着く速さで走る。
+ try{speechSynthesis.cancel()}catch(e){}
+ const tune=still?0:jingle(w[1])*1000;
+ const HOLD=700,RUN=still?0:Math.max(tune-HOLD,Math.min(8000,Math.max(3600,total*16))),began=performance.now();
  let legNow=0,puff=0,over=false;
  const finish=()=>{
   if(over)return;over=true;
