@@ -3935,7 +3935,7 @@ def render_train_roulette(profile):
 #   マップを開いている間だけ数えていた最初の方式（cm_train_map_sessions / cm_train_map_v1）は使っていない。
 # ・お願い（2027-01-02 追加）：マップの上に「今日のお願い」を1日3件まで出す（困っている人や荷物を、駅から駅へ運ぶ）。
 #   「運ぶ」→ 持っている電車のアイコンから、運ぶ電車を自分で選ぶ（押すとすぐ出発）→ 選んだ電車が大きく出て、路線の上を走る（画面が電車を追いかける）
-#   → お礼の言葉 → 金ニコリン1枚。出発のときに、出発駅の発車メロディー（駅ごとのオリジナル曲。画面の jingle）を流し、曲が終わるころに着く。
+#   → お礼の言葉 → 金ニコリン1枚。発車の音は入れていない（オリジナル曲は不採用。実在の発車メロディーは著作権があるので使わない）。
 #   乗りかえは1回まで（乗りかえ駅で、次の路線の代表の電車に替わる）。
 #   使う路線は、電車ルーレットに電車がある路線だけ（地下鉄は電車がないので使わない）。その路線の電車を持っていない（故障中もふくむ）お願いは
 #   鍵がかかり、「ルーレットへ」を出す（鍵つきは1日1件まで）。
@@ -3958,10 +3958,8 @@ ruby rt{font-size:.5em}
 .incident b{display:block;font-size:13px;line-height:2}
 .incident button{display:block;width:100%;min-height:44px;margin-top:4px;padding:4px 8px;border:1px solid #e9b4b4;border-radius:9px;background:#fff;color:#8a1a1a;font-size:15px;font-weight:700;line-height:1.9;text-align:left;cursor:pointer}
 .wish{margin:0 0 8px;padding:8px;border:1px solid #e0e7ee;border-radius:14px;background:#fff;color:#24344e}
-.wish h2{margin:0 2px 2px;font-size:16px;line-height:2.1}.wish h2 small{margin-left:8px;font-size:13px;font-weight:600;color:#68778a}
-.wish .card{display:grid;grid-template-columns:28px minmax(0,1fr) auto;column-gap:8px;align-items:center;padding:7px 2px;border-top:1px solid #edf1f4;font-size:15px;font-weight:700;line-height:2}
-.wish .no{width:28px;height:28px;border-radius:50%;background:#c2410c;color:#fff;font-size:14px;font-weight:800;text-align:center;line-height:28px}
-.wish .card.done .no{background:#eaf6ef}.wish .card.done{color:#68778a}
+.wish h2{margin:0 2px 2px;font-size:16px;line-height:2.1}.wish h2 small{margin-left:8px;font-size:14px;font-weight:600;letter-spacing:2px;color:#9fb3ab}
+.wish .card{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center;padding:4px 2px;font-size:15px;font-weight:700;line-height:2}
 .wish .card b,.wish .head b{display:block;font-size:12.5px;font-weight:600;line-height:2;color:#68778a}.wish .card b u{text-decoration:none;color:#8a3a0b}
 .wish button{min-height:44px;padding:2px 16px;border:1px solid #17764c;border-radius:22px;background:#17764c;color:#fff;font-size:15px;font-weight:800;cursor:pointer}
 .wish button.sub{background:#fff;color:#17764c}.wish button.say{min-width:44px;padding:0;border-color:#cfd8d4;background:#fff;color:#24344e;font-size:18px}
@@ -4307,7 +4305,7 @@ function marks(ids){
  const layer=document.getElementById('marks');if(!layer)return;layer.replaceChildren();
  ids.forEach((id,n)=>{
   if(wishDone.has(id))return;const at=ST[WISHES[id][1]],g=el('g',{class:'mark',transform:'translate('+(at[0]-13)+','+(at[1]-15)+')'});
-  g.append(el('circle',{r:11}),el('text',{x:0,y:5,'text-anchor':'middle'},String(n+1)));layer.append(g);
+  g.append(el('circle',{r:11}),el('text',{x:0,y:5,'text-anchor':'middle'},'!'));layer.append(g);
  });
 }
 function showWishes(){
@@ -4316,17 +4314,18 @@ function showWishes(){
  if(!ids.length)return;
  const left=ids.filter(id=>!wishDone.has(id)).length,done=ids.length-left;
  if(wishStage==='list'){
-  const h=document.createElement('h2');h.innerHTML='<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い<small>'+(left?'あと '+left+'<ruby>件<rt>けん</rt></ruby>':'<ruby>全部<rt>ぜんぶ</rt></ruby> かなえたよ')+'</small>';box.append(h);
-  ids.forEach((id,n)=>{
-   const w=WISHES[id],list=routes(w[1],w[2]),ok=list.some(usable),isDone=wishDone.has(id);
-   const miss=ok||isDone||!list[0]?null:list[0].legs.find(leg=>!(owned[leg.key]>0));
-   const card=div('card'+(isDone?' done':''));
-   card.append(div('no',isDone?'😊':String(n+1)),div('',rich(w[0])+'<b>'+fromTo(w)+(miss?' ・ <u>🔒 '+named(miss.name)+'の'+DENSHA+'が<ruby>必要<rt>ひつよう</rt></ruby></u>':'')+'</b>'));
-   if(isDone)card.append(div('','<ruby>届<rt>とど</rt></ruby>けたよ'));
-   else if(ok)card.append(btn('','<ruby>運<rt>はこ</rt></ruby>ぶ',()=>{wishOpen=id;wishRoutes=list.filter(usable);wishAll=false;wishStage='pick';showWishes();say(wishText(w)+'どの でんしゃで はこぶ？')}));
+  const h=document.createElement('h2');h.innerHTML='<ruby>今日<rt>きょう</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>い<small>'+'😊'.repeat(done)+'・'.repeat(left)+'</small>';box.append(h);
+  if(!left)box.append(div('card','<div><ruby>全部<rt>ぜんぶ</rt></ruby> <ruby>届<rt>とど</rt></ruby>けたよ</div>'));
+  for(const id of ids){
+   if(wishDone.has(id))continue;
+   const w=WISHES[id],list=routes(w[1],w[2]),ok=list.some(usable);
+   const miss=ok||!list[0]?null:list[0].legs.find(leg=>!(owned[leg.key]>0));
+   const card=div('card');
+   card.append(div('',rich(w[0])+'<b>'+(miss?'<u>🔒 '+named(miss.name)+'の'+DENSHA+'が<ruby>必要<rt>ひつよう</rt></ruby></u>':fromTo(w))+'</b>'));
+   if(ok)card.append(btn('','<ruby>運<rt>はこ</rt></ruby>ぶ',()=>{wishOpen=id;wishRoutes=list.filter(usable);wishAll=false;wishStage='pick';showWishes();say(wishText(w)+'どの でんしゃで はこぶ？')}));
    else card.append(btn('sub','ルーレットへ',()=>send('streamlit:setComponentValue',{dataType:'json',value:{roulette:1,t:Date.now()}})));
    box.append(card);
-  });
+  }
  }else if(wishStage==='pick'){
   // 運ぶ電車を、持っている電車のアイコンから自分で選ぶ。押すと、すぐ出発する。
   const w=WISHES[wishOpen],head=div('head');
@@ -4358,45 +4357,10 @@ function showWishes(){
   if(wishCar){const img=document.createElement('img');img.alt='';img.src=wishCar;panel.append(img)}
   const letter=div('letter');letter.append(div('','「'+rich(w[3])+'」'),btn('say','🔊',()=>say(kana(w[3]))));letter.lastChild.setAttribute('aria-label','お礼を 聞く');
   panel.append(letter,div('prize','😊 <ruby>金<rt>きん</rt></ruby>ニコリン 1<ruby>枚<rt>まい</rt></ruby> もらったよ'),
-   btn('',left?'<ruby>次<rt>つぎ</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>いへ（あと'+left+'<ruby>件<rt>けん</rt></ruby>）':'マップに <ruby>戻<rt>もど</rt></ruby>る',()=>{wishStage='list';showWishes()}));
+   btn('',left?'<ruby>次<rt>つぎ</rt></ruby>のお<ruby>願<rt>ねが</rt></ruby>いへ':'マップに <ruby>戻<rt>もど</rt></ruby>る',()=>{wishStage='list';showWishes()}));
   box.append(panel);
  }
  resize();
-}
-// 発車メロディー：駅ごとに決まる、このアプリだけのオリジナルの短い曲（4小節）。駅名から毎回同じ曲ができる。
-// 実在の駅の発車メロディーは著作権のある曲なので、使っていない（音をまねて入れることもしない）。戻り値は曲の長さ（秒）。
-let audio=null;
-function jingle(station){
- try{
-  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return 0;
-  audio=audio||new AC();if(audio.state==='suspended')audio.resume();
-  let seed=7;for(const ch of station)seed=(Math.imul(seed,31)+ch.codePointAt(0))>>>0;
-  const r=rng(seed),pick=a=>a[Math.floor(r()*a.length)];
-  const root=523.25*Math.pow(2,pick([-5,-3,-2,0,2,4])/12),beat=60/pick([112,118,124,130]);
-  const S=[0,2,4,7,9,12,14,16,19];   // 長調の5つの音（2オクターブ弱）
-  const RH=[[1,1,2],[1,1,1,1],[2,1,1],[1.5,.5,1,1],[.5,.5,1,2],[1,.5,.5,1,1],[1.5,.5,2]];
-  const out=audio.createGain(),echo=audio.createDelay(),back=audio.createGain();
-  out.gain.value=.3;echo.delayTime.value=beat*.75;back.gain.value=.22;
-  out.connect(audio.destination);out.connect(echo);echo.connect(back);back.connect(out);
-  const t0=audio.currentTime+.06;
-  const tone=(f,at,len,vol,type)=>{
-   const g=audio.createGain(),end=t0+at+Math.max(.5,len*1.7);
-   g.gain.setValueAtTime(.0001,t0+at);g.gain.exponentialRampToValueAtTime(vol,t0+at+.012);g.gain.exponentialRampToValueAtTime(.0001,end);g.connect(out);
-   for(const [mul,amp,kind] of type==='bass'?[[1,1,'triangle']]:[[1,1,'sine'],[2,.28,'sine'],[4,.07,'triangle']]){
-    const o=audio.createOscillator(),a=audio.createGain();o.type=kind;o.frequency.value=f*mul;a.gain.value=amp;o.connect(a);a.connect(g);o.start(t0+at);o.stop(end+.05);
-   }
-  };
-  const note=i=>root*Math.pow(2,S[Math.max(0,Math.min(S.length-1,i))]/12);
-  const first=pick(RH),steps=first.map(()=>pick([-2,-1,-1,1,1,2]));
-  let at=0,i=pick([2,3,4]);
-  const bar=(rhythm,moves)=>{rhythm.forEach((len,n)=>{i=Math.max(0,Math.min(S.length-1,i+moves[n]));tone(note(i),at*beat,len*beat,.5);at+=len})};
-  bar(first,steps);                                   // 1小節目
-  i=Math.max(1,Math.min(6,i+pick([-1,1])));bar(first,steps);   // 2小節目：同じ形を、高さを変えてくり返す
-  const third=pick(RH);bar(third,third.map(()=>pick([-2,-1,1,1,2])));   // 3小節目：新しい形
-  [[2,1],[4,1],[5,2]].forEach(([deg,len])=>{tone(note(deg),at*beat,len*beat*(len>1?1.6:1),.55);at+=len});   // 4小節目：主音に上がって終わる
-  [0,-3,-7,-5].forEach((semi,n)=>tone(root/2*Math.pow(2,semi/12),n*4*beat,4*beat,.16,'bass'));   // 低い音（小節ごと）
-  return at*beat+1.2;
- }catch(e){return 0}
 }
 const CAR_NONE='-';
 // 出発：選んだ電車を大きく出して、路線の上を走らせる（画面は電車を追いかける）。着いたら記録する。
@@ -4439,10 +4403,8 @@ function depart(route,car){
  const call=(text,yomi,x,y)=>{shoutMain.textContent=text;shoutYomi.textContent=yomi;shoutMain.setAttribute('x',x);shoutMain.setAttribute('y',y-LIFT-R-4*u);shoutYomi.setAttribute('x',x);shoutYomi.setAttribute('y',y-LIFT-R-11.6*u);shout.setAttribute('opacity',1)};
  const put=(x,y,bob)=>{train.setAttribute('transform','translate('+x.toFixed(1)+','+(y-LIFT+bob).toFixed(1)+')');camera(x,y)};
  const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
- // 出発駅の発車メロディーを流す。電車は、曲が終わるころに着く速さで走る。
  try{speechSynthesis.cancel()}catch(e){}
- const tune=still?0:jingle(w[1])*1000;
- const HOLD=700,RUN=still?0:Math.max(tune-HOLD,Math.min(8000,Math.max(3600,total*16))),began=performance.now();
+ const HOLD=700,RUN=still?0:Math.min(8000,Math.max(3600,total*16)),began=performance.now();
  let legNow=0,puff=0,over=false;
  const finish=()=>{
   if(over)return;over=true;
