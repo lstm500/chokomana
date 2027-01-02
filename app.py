@@ -5988,7 +5988,10 @@ def cm_rest_clock_html(minutes):
     return text
 
 
-CM_SLEEP_UNLOCK_SECONDS = 600  # 管理アプリ（みまもり）のPIN解除と同じ10分間
+# 管理用PINでお休みモードを解除したら、3時間は解除したままにする（2027-01-02。前は10分で、画面を開き直すと切れていた）。
+# 期限は cm_sleep_unlocks に保存する。学習アプリから戻って画面を開き直しても、ほかの端末でも、期限までは解除のまま。
+CM_SLEEP_UNLOCK_SECONDS = 3 * 60 * 60
+CM_SLEEP_UNLOCKS = "/rest/v1/cm_sleep_unlocks"
 
 
 def cm_sleep_unlocked_until(profile):
@@ -5999,8 +6002,33 @@ def cm_sleep_unlocked_until(profile):
     return until if isinstance(until, datetime) and until > datetime.now(timezone.utc) else None
 
 
+def cm_sleep_restore_unlock(profile):
+    """保存してある解除の期限を読み、まだ期限内ならこの画面にも反映する。確かめるのは、おやすみタイムの間だけ・1分に1回まで。"""
+    if not profile:
+        return False
+    checked = st.session_state.get("cm_sleep_unlock_checked")
+    if isinstance(checked, dict) and checked.get("profile") == profile and time.time() - checked.get("at", 0) < 60:
+        return False
+    st.session_state["cm_sleep_unlock_checked"] = {"profile": profile, "at": time.time()}
+    try:
+        rows = cm_account_request("GET", CM_SLEEP_UNLOCKS, params={
+            "profile_id": "eq." + profile, "until": "gt." + datetime.now(timezone.utc).isoformat(),
+            "select": "until", "limit": "1"}) or []
+        until = datetime.fromisoformat(str(rows[0]["until"]).replace("Z", "+00:00")) if rows else None
+    except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+        cm_diag_record("operation", "cm_sleep_unlock_restore", status="error", error=exc)
+        return False
+    if not until or until <= datetime.now(timezone.utc):
+        return False
+    st.session_state["cm_sleep_unlock"] = {"profile": profile, "until": until}
+    return True
+
+
 def cm_sleep_active(now):
-    return cm_is_sleep_time(now) and not cm_sleep_unlocked_until(st.session_state.get("cm_profile"))
+    if not cm_is_sleep_time(now):
+        return False
+    profile = st.session_state.get("cm_profile")
+    return not cm_sleep_unlocked_until(profile) and not cm_sleep_restore_unlock(profile)
 
 
 def cm_verify_watch_pin(profile, pin):
@@ -6027,7 +6055,7 @@ def cm_verify_watch_pin(profile, pin):
 
 def render_sleep_unlock(profile) -> None:
     with st.expander("保護者の方へ（お休みモードの解除）"):
-        st.caption("みまもりの管理用PIN（数字6桁）を入力すると、10分間だけ使えるようになります。")
+        st.caption("みまもりの管理用PIN（数字6桁）を入力すると、3時間 使えるようになります。")
         with st.form("cm_sleep_unlock_form", clear_on_submit=True):
             pin = st.text_input("管理用PIN", type="password", max_chars=6, key="cm_sleep_unlock_pin")
             submitted = st.form_submit_button("PINで解除")
@@ -6041,9 +6069,15 @@ def render_sleep_unlock(profile) -> None:
                 cm_diag_record("operation", "cm_sleep_unlock", status="error", error=exc)
                 st.error("PINを確認できませんでした。通信状態を確認してください。")
                 return
-            st.session_state["cm_sleep_unlock"] = {
-                "profile": profile,
-                "until": datetime.now(timezone.utc) + timedelta(seconds=CM_SLEEP_UNLOCK_SECONDS)}
+            until = datetime.now(timezone.utc) + timedelta(seconds=CM_SLEEP_UNLOCK_SECONDS)
+            st.session_state["cm_sleep_unlock"] = {"profile": profile, "until": until}
+            try:
+                # 期限を保存する（画面を開き直しても解除のままにするため）。保存できなくても、この画面では解除する。
+                cm_account_request("POST", CM_SLEEP_UNLOCKS, {
+                    "profile_id": profile, "until": until.isoformat(), "updated_at": datetime.now(timezone.utc).isoformat()},
+                    {"on_conflict": "profile_id"}, "resolution=merge-duplicates,return=minimal")
+            except RuntimeError as exc:
+                cm_diag_record("operation", "cm_sleep_unlock_save", status="error", error=exc)
             st.session_state.cm_sleeping = False
             st.rerun()
 
@@ -6057,6 +6091,12 @@ def render_sleep_unlocked_notice(profile) -> None:
                     "　時間になると、お休みモードに戻ります。")
         if st.button("お休みモードに戻す", key="cm_sleep_relock"):
             st.session_state.pop("cm_sleep_unlock", None)
+            try:
+                # 保存してある期限も切る（開き直したときに、また解除にならないように）
+                cm_account_request("PATCH", CM_SLEEP_UNLOCKS, {"until": datetime.now(timezone.utc).isoformat()},
+                                   {"profile_id": "eq." + profile}, "return=minimal")
+            except RuntimeError as exc:
+                cm_diag_record("operation", "cm_sleep_relock_save", status="error", error=exc)
             st.session_state.cm_sleeping = True
             st.rerun()
 
