@@ -7297,7 +7297,7 @@ CM_SOROBAN_CHALLENGE_MENUS = frozenset('soroban:calculation:'+mode for mode in (
 CM_SOROBAN_KUKU_MENUS = frozenset('soroban:kuku:'+str(level) for level in range(1,6))
 CM_SOROBAN_KUKU_PREREQUISITES = ('soroban:calculation:ba1','soroban:calculation:ba2','soroban:calculation:bs1')
 # 2026-12-28：「親と学習」を時間の設定から外した。版を上げて、作成済みの今日の分にも反映する（選んだ課題は残し、増えた時間の分だけ足す）。
-CM_PLANNER_VERSION = 'adaptive-23-parent-study-outside-time'
+CM_PLANNER_VERSION = 'adaptive-24-retry-recheck-time'
 
 
 def cm_daily_menu_allowed(menu, kuku_ready=False):
@@ -7934,7 +7934,11 @@ def cm_medal_progress(analysis, medals, menus, events, profile, today):
         ms={'total':len(rows),'counts':dict(counts),'recent_count':len(recent),'gold_rate':gold_rate,'quality':quality,'gold_streak':consecutive,
             'advance':advance,'weak':weak,'best_grade':'gold' if counts['gold'] else 'silver' if counts['silver'] else 'bronze' if counts['bronze'] else 'white',
             'last_day':recent[-1]['when'].astimezone(TOKYO).date(),'practice_only':practice_only,
-            'last_time':recent[-1]['when'],'history':[(r['when'],r['grade']) for r in recent]}
+            'last_time':recent[-1]['when'],'history':[(r['when'],r['grade']) for r in recent],
+            # 点数のついた回（やり直し・7日後の確かめの判定に使う）。古い順に (日, 正解数, 問題数)。
+            'rounds':[(r['when'].astimezone(TOKYO).date(),r['correct_count'],r['total_count']) for r in rows[-12:]
+                      if type(r.get('correct_count')) is int and type(r.get('total_count')) is int and r['total_count']>0
+                      and r.get('category_label')!='QA']}
         ss=stats.setdefault(k,{'mastered':False,'weak':False,'accuracy':None,'posterior':.5,'count':0,'attempts':0,'practice_ready':False,'last_day':ms['last_day'],'due':today})
         ss['medals']=ms
         if not practice_only and len(rows)>=5:
@@ -10135,9 +10139,12 @@ def cm_plan_result_fingerprint(events, medals, today):
     return hashlib.sha256(json.dumps(sorted(set(completed))).encode()).hexdigest()
 
 
-def cm_plan_all_done(items, excluded, review=None):
-    """本体の表示と同じ範囲（除外した教科を除く・そろばんの復習を含む）がすべて終わっているか。"""
+def cm_plan_all_done(items, excluded, review=None, reached=False):
+    """本体の表示と同じ範囲（除外した教科を除く・そろばんの復習を含む）がすべて終わっているか。
+    reached（予定の学習が1日の目安の時間に届いた）の日は、残りを次の学習日に回すので、必須の単元が終わっていれば達成。"""
     visible = [i for i in items if i.get('required') or i['source_app'] not in excluded]
+    if reached:
+        return all(i['completed_count'] >= i['repetitions'] for i in visible if i.get('required'))
     if not visible or (review and not review.get('result')):
         return False
     return all(i['completed_count'] >= i['repetitions'] for i in visible)
@@ -10159,6 +10166,8 @@ def cm_daily_progress(payload, profile, today):
             'select':'profile_id,source_app,attempt_id,study_date,grade,stamp_char,category_key,difficulty,finished_at,neba_medal',
             'order':'finished_at,attempt_id'}),
     )
+    # 前提の確かめ（1問）が残念だった単元は、1つ前の単元の回に入れ替える。
+    payload=cm_plan_step_back(payload,profile,today,events)
     menus=payload.get('progress_menus') or [
         {**i,'estimated_duration_ms':i['duration_ms']} for i in payload.get('items',[])]
     analysis=cm_medal_progress(cm_plan_analyze(events,menus,profile,today),medals,menus,events,profile,today)
@@ -10175,13 +10184,14 @@ def cm_daily_progress(payload, profile, today):
     done_at = payload.get('completed_at')
     if not done_at and cm_plan_all_done(items, excluded, payload.get('soroban_review')):
         done_at = datetime.now(timezone.utc).isoformat()
-    return {**payload,'items':items,'spent_ms':analysis['spent_ms'],
+    # 予定の学習・自主学習・中断の時間を分けて記録し、目安に届いていたら残りを次の学習日に回す。
+    return cm_plan_apply_time({**payload,'items':items,'spent_ms':analysis['spent_ms'],
         **({'completed_at':done_at} if done_at else {}),
         'result_fingerprint':cm_plan_result_fingerprint(events, medals, today),
         'measured_ms':analysis['measured_ms'],'estimated_ms':analysis['estimated_ms'],
         'missing_time':analysis['missing_time'],'partial_time':analysis['partial_time'],
         'remaining_ms':remaining,'planned_ms':planned,'reached':reached,
-        'sufficient':reached or planned>=remaining*.95}
+        'sufficient':reached or planned>=remaining*.95}, events, today)
 
 
 def cm_saved_daily_plan(profile,today):
@@ -10540,7 +10550,9 @@ def cm_parent_review_items(profile, day, sources, *, refresh=False):
                 'source_app': source, 'plan_item_id': str(row['id']), 'menu_id': str(row['menu_id']),
                 'content_version': str(row['content_version']), 'mode_options': ['review'], 'parent_review': True,
                 'label': '復習-' + SUBJECT_NAMES[source] + '（' + str(count) + '問）', 'category_label': '復習',
-                'reason': 'おうちの人と学んだ問題を、自分でもう一度解く',
+                'reason': ('学んだ問題と、前に解いた単元の確かめを、自分で解く'
+                           if any(isinstance(i, dict) and i.get('plan_kind') for i in (row.get('items') or []))
+                           else 'おうちの人と学んだ問題を、自分でもう一度解く'),
                 'selection_instructions': ['「きょう やること」のボタンから開く'],
                 'duration_ms': count * CM_PARENT_REVIEW_QUESTION_MS, 'duration_basis': 'provisional',
                 'repetitions': 1, 'completed_count': int(done), 'done': done,
@@ -10553,6 +10565,541 @@ def cm_parent_review_items(profile, day, sources, *, refresh=False):
         return cached['value'] if cached and cached['key'] == key else []
     st.session_state['cm_parent_review_items'] = {'key': key, 'at': time.time(), 'value': items}
     return items
+
+
+# ── やり直し・7日後の確かめ・1日の時間（2027-01-02） ─────────────────────────
+# 1. 正答率の低い回（6/8未満）があった単元は、次に学習する日に「やり直し」として出す（新しい学習より先に枠をとる）。
+#    ・前提の単元（前提の地図 cm_unit_prerequisites、なければ同じ系統の1つ下の段階）を、復習（復習-教科）の中で先に1問確かめる。
+#      その1問が残念なら、元の単元ではなく前提の単元の回に入れ替える（一段戻る）。
+#    ・親と学習の復習に同じ単元の問題があれば、その問題を確かめとして使う（同じ内容を2つ出さない）。
+# 2. 低い回のあった日から7日後に、その単元の回をもう一度出す（そのあとできた単元も、まだできていない単元も）。
+#    6/8以上だった単元は、7日後に復習の中で1問だけ確かめる。残念でも1問では決めず、次の学習日に別の問題でもう一度確かめ、
+#    それも残念なら、低い回と同じに扱う（やり直し）。
+# 3. 予定の学習の時間が1日の目安に届いたら、残りの課題は次の学習日に回して、その日は達成とする（必須の単元は残す）。
+#    自主学習（予定にない回）と中断（最後までやらなかった回）の時間は、予定の学習とは別に記録する。
+#    追加は、本人がボタンを押したときだけ、合計10分まで。
+# 4. 枠に入れる順：やり直しと7日後の単元の回 → 6/8以上の単元の確かめ（1問） → そのほか（重点・新しい学習）。
+#    入らなかった分は次の学習日に回し、もとの日から実際にあいた日数（gap_days）を記録する。
+# 5. 記録は payload['spaced']（出した単元・問題・出せなかった分）と payload['time']（予定・自主・中断・追加の時間）。
+#    みまもりの週次レポート（cm_plan_spaced_week_v1）が読む。
+# 1問の確かめができるのは、復習（復習-教科）のある 国語（読解・要約・意味段落を除く）・算数（学年別チャレンジの単元・図形チャレンジの級）・
+# そろばん（計算チャレンジ）。ほかの教科・単元は、単元の回（やり直し・7日後）だけ。
+CM_LOW_RATE = 6 / 8                 # 1回の正答率がこれ未満なら「低い」
+CM_RECHECK_DAYS = 7                 # つまずいた日・解いた日から、確かめまでの日数
+CM_RECHECK_WINDOW_DAYS = 21         # これより古い分は追わない（ふだんの復習間隔にまかせる）
+CM_EXTRA_LIMIT_MS = 10 * 60000      # 目安に届いたあとの追加（本人が希望したときだけ）
+CM_REVIEW_MAX_QUESTIONS = 6         # 復習（復習-教科）1回の問題数の上限
+CM_SPACED_RANK = {'redo': 0, 'stepback': 0, 'check7_low': 1}
+CM_SPACED_REASONS = {
+    'redo': '前の回の正答率が低かったので、別の問題でやり直し',
+    'stepback': '前提の確かめが残念だったので、1つ前の単元にもどって練習',
+    'check7_low': 'つまずいた日から7日たったので、別の問題で確かめ'}
+CM_SPACED_CHIPS = {
+    'redo': 'やり<ruby>直<rt>なお</rt></ruby>し',
+    'stepback': '<ruby>戻<rt>もど</rt></ruby>って<ruby>練習<rt>れんしゅう</rt></ruby>',
+    'check7_low': '7<ruby>日後<rt>かご</rt></ruby>の<ruby>確<rt>たし</rt></ruby>かめ'}
+CM_SPACED_QUESTION_LABELS = {'prereq': '前提の確かめ', 'check7_ok': '7日後の確かめ', 'recheck': 'もう一度の確かめ'}
+CM_PLAN_SPACED_CSS = ('<style>.cm-plan-spaced{background:#fff1e0!important;color:#8a4b00!important;border-color:#f0c48a!important}'
+                      '.cm-plan-spaced rt{font-size:.5em}.cm-plan-deferred{opacity:.72}</style>')
+
+
+def cm_unit_rounds(analysis):
+    """単元ごとの、点数のついた回 {(アプリ, 単元): [(日, 正解数, 問題数), …]}（古い順）。"""
+    return {key[:2]: stats['rounds'] for key, stats in analysis.get('medal_stats', {}).items() if stats.get('rounds')}
+
+
+def cm_unit_prereqs(menus, rows):
+    """単元ごとの前提の単元 {(アプリ, 単元): [(アプリ, 前提の単元), …]}。
+    前提の地図（cm_unit_prerequisites）にある単元はそれを使い、ない単元は同じ系統の1つ下の段階（next_menu_ids の手前）。"""
+    known = {(menu['source_app'], menu['menu_id']) for menu in menus}
+    result = {}
+    for row in rows or []:
+        unit, before = (row.get('source_app'), row.get('menu_id')), (row.get('source_app'), row.get('prereq_menu_id'))
+        if unit in known and before in known and before not in result.setdefault(unit, []):
+            result[unit].append(before)
+    mapped = {unit for unit, found in result.items() if found}
+    for menu in sorted(menus, key=lambda m: (m.get('difficulty_order') or 0, m['menu_id'])):
+        for next_id in menu.get('next_menu_ids') or []:
+            unit = (menu['source_app'], next_id)
+            if unit in known and unit not in mapped and not result.get(unit):
+                result[unit] = [(menu['source_app'], menu['menu_id'])]
+    return result
+
+
+def cm_check_question_unit(unit):
+    """復習（復習-教科）の中で、その単元の問題を1問だけ出せるか。"""
+    source, menu_id = unit
+    if source == 'soroban':
+        return menu_id in CM_SOROBAN_CHALLENGE_MENUS
+    if source == 'geometry':
+        return menu_id.startswith(('geometry.grade.', 'geometry.level.'))
+    if source == 'kotoba':
+        parts = menu_id.split('.')
+        return len(parts) == 3 and parts[1] not in ('reading', 'summary', 'danraku', 'parent_review')
+    return False
+
+
+def cm_spaced_plan(rounds, log, prereqs, today, *, unit_ok, question_ok):
+    """その日に出したい「やり直し・7日後の確かめ」を決める（通信なし）。
+    rounds：cm_unit_rounds。log：cm_spaced_question_log（これまでに出した1問の確かめと、その最初の答え）。
+    unit_ok(単元)：その単元の回を「きょうやること」に出せるか。question_ok(単元)：その単元の問題を1問だけ出せるか。
+    返り値 units：単元の回 [{kind: redo / stepback / check7_low, unit, basis（もとの日）, due（出す予定だった日）, prereq?, from?}]、
+           questions：1問の確かめ [{kind: check7_ok / recheck, unit, for_unit, basis, due}]。どちらも、枠に入れる順。"""
+    from collections import defaultdict
+    low = lambda row: row[1] / row[2] < CM_LOW_RATE
+    after = lambda day, days: day + timedelta(days=days)
+    window = lambda day: 0 < (today - day).days <= CM_RECHECK_WINDOW_DAYS
+    checks, prechecks = defaultdict(list), defaultdict(list)
+    for entry in sorted(log, key=lambda row: row['day']):
+        if not entry.get('answered'):
+            continue  # 出したが答えていない問題は、出していないのと同じ（次の学習日にもう一度出る）。
+        if entry['kind'] in ('check7_ok', 'recheck'):
+            checks[(entry['source_app'], entry['menu_id'])].append(entry)
+        elif entry['kind'] == 'prereq':
+            prechecks[(entry['source_app'], entry['for_menu'])].append(entry)
+    units, questions = [], []
+    for unit, rows in rounds.items():
+        if not rows or not unit_ok(unit):
+            continue
+        last_day = rows[-1][0]
+        if low(rows[-1]):
+            stumble = last_day
+        else:
+            low_days = [row[0] for row in rows if low(row)]
+            low_day = low_days[-1] if low_days else None
+            if low_day and not any(row[0] >= after(low_day, CM_RECHECK_DAYS) for row in rows):
+                # 低い回のあとにできた単元：低い回の日から7日後に、もう一度その単元の回で確かめる。
+                if today >= after(low_day, CM_RECHECK_DAYS) and window(low_day):
+                    units.append({'kind': 'check7_low', 'unit': unit, 'basis': low_day, 'due': after(low_day, CM_RECHECK_DAYS)})
+                continue
+            answered = [entry for entry in checks.get(unit, ()) if entry['day'] >= last_day]
+            if not answered:
+                if question_ok(unit) and today >= after(last_day, CM_RECHECK_DAYS) and window(last_day):
+                    questions.append({'kind': 'check7_ok', 'unit': unit, 'for_unit': unit,
+                                      'basis': last_day, 'due': after(last_day, CM_RECHECK_DAYS)})
+                continue
+            latest = answered[-1]
+            if latest['correct']:
+                continue
+            if latest['kind'] == 'check7_ok':
+                # 1問の残念だけでは決めない：次の学習日に、別の問題でもう一度確かめる。
+                if question_ok(unit) and latest['day'] < today and window(latest['day']):
+                    questions.append({'kind': 'recheck', 'unit': unit, 'for_unit': unit,
+                                      'basis': latest['day'], 'due': after(latest['day'], 1)})
+                continue
+            stumble = latest['day']  # もう一度の確かめも残念：低い回と同じに扱う。
+        age = (today - stumble).days
+        if age <= 0 or age > CM_RECHECK_WINDOW_DAYS:
+            continue  # 今日つまずいた単元は、次の学習日に出す。
+        if age >= CM_RECHECK_DAYS:
+            units.append({'kind': 'check7_low', 'unit': unit, 'basis': stumble, 'due': after(stumble, CM_RECHECK_DAYS)})
+            continue
+        entry = {'kind': 'redo', 'unit': unit, 'basis': stumble, 'due': after(stumble, 1)}
+        checked = [row for row in prechecks.get(unit, ()) if row['day'] > stumble]
+        if checked:
+            latest = checked[-1]
+            before = (latest['source_app'], latest['menu_id'])
+            # 前提の確かめが残念で、そのあと前提の単元の回をまだやっていない：一段戻る。
+            if not latest['correct'] and unit_ok(before) and not any(row[0] >= latest['day'] for row in rounds.get(before, ())):
+                entry = {'kind': 'stepback', 'unit': before, 'from': unit, 'basis': stumble, 'due': after(stumble, 1)}
+        else:
+            options = [before for before in prereqs.get(unit, ()) if question_ok(before) and unit_ok(before)]
+            if options:
+                # 前提が2つ以上あるときは、直近の回の正答率がいちばん低い前提を確かめる。
+                def weakness(before):
+                    rows_before = rounds.get(before)
+                    return (rows_before[-1][1] / rows_before[-1][2] if rows_before else 0.5, before)
+                entry['prereq'] = min(options, key=weakness)
+        units.append(entry)
+    units.sort(key=lambda row: (CM_SPACED_RANK[row['kind']], row['due'], row['unit']))
+    seen, ordered = set(), []
+    for entry in units:
+        if entry['unit'] not in seen:
+            seen.add(entry['unit'])
+            ordered.append(entry)
+    for entry in ordered:
+        if entry.get('prereq') in seen:
+            del entry['prereq']  # 前提の単元も今日やり直すので、1問の確かめはいらない。
+    questions = [row for row in questions if row['unit'] not in seen]
+    questions.sort(key=lambda row: (row['kind'] != 'recheck', row['due'], row['unit']))
+    return {'units': ordered, 'questions': questions}
+
+
+def cm_spaced_question_log(profile, today, events, *, days=CM_RECHECK_WINDOW_DAYS + CM_RECHECK_DAYS):
+    """集約アプリが復習（復習-教科）に入れた1問の確かめと、その最初の答え。
+    [{day, source_app, kind, menu_id（出した単元）, for_menu（もとの単元）, answered, correct}]
+    events は、その期間の session_started を含む学習の記録（どの回がどの復習かを調べる）。"""
+    from collections import defaultdict
+    rows = cm_account_request('GET', '/rest/v1/cm_parent_reviews', params={
+        'profile_id': 'eq.' + profile, 'study_date': 'gte.' + (today - timedelta(days=days)).isoformat(),
+        'select': 'id,source_app,study_date,items', 'order': 'study_date'})
+    if not isinstance(rows, list):
+        raise RuntimeError('invalid review rows')
+    rows = [row for row in rows if any(isinstance(item, dict) and item.get('plan_kind') for item in (row.get('items') or []))]
+    if not rows:
+        return []
+    by_id = {str(row['id']): row for row in rows}
+    attempts = {}
+    for event in events:
+        if event.get('event_type') == 'session_started':
+            ident = str((event.get('payload') or {}).get('plan_item_id') or '')
+            if ident in by_id:
+                attempts[str(event['attempt_id'])] = ident
+    by_unit, by_question = defaultdict(dict), defaultdict(dict)
+    if attempts:
+        data = cm_plan_rows('chokomana_learning_events', {
+            'profile_id': 'eq.' + profile, 'attempt_id': 'in.(' + ','.join(sorted(attempts)) + ')',
+            'event_type': 'in.(item_presented,response_submitted)',
+            'select': ('attempt_id,occurrence_id,event_type,question_id,unit:payload->>unit_menu_id,'
+                       'idx:payload->>response_index,ok:payload->is_correct'),
+            'order': 'occurred_at,event_id'})
+        shown = {}
+        for event in data:
+            key = (str(event['attempt_id']), event.get('occurrence_id'))
+            if event['event_type'] == 'item_presented':
+                shown[key] = (event.get('unit'), event.get('question_id'))
+            elif key in shown and str(event.get('idx')) == '1' and isinstance(event.get('ok'), bool):
+                ident = attempts[key[0]]
+                by_unit[ident].setdefault(shown[key][0], event['ok'])
+                by_question[ident].setdefault(shown[key][1], event['ok'])
+    log = []
+    for ident, row in by_id.items():
+        for item in row['items']:
+            if not isinstance(item, dict) or not item.get('plan_kind'):
+                continue
+            unit = item.get('menu_id') or item.get('unit_menu')
+            correct = by_unit[ident].get(unit)
+            if correct is None and item.get('question_id'):
+                correct = by_question[ident].get(item['question_id'])
+            log.append({'day': date.fromisoformat(str(row['study_date'])[:10]), 'source_app': row['source_app'],
+                        'kind': item['plan_kind'], 'menu_id': unit, 'for_menu': item.get('for_menu') or unit,
+                        'answered': correct is not None, 'correct': correct})
+    return log
+
+
+def cm_check_question_item(profile, today, source, menu_id, version, recent):
+    """その単元の問題を1問、各アプリの復習が読める形にする（別の問題になるよう、最近答えた問題は避ける）。出せなければ None。
+    そろばんは単元だけ渡す（数はアプリが変える）。算数はアプリが同じ単元・同じ種類の別の問題を選ぶ。国語は問題を指定する。"""
+    import random
+    if source == 'soroban':
+        return {'mode': menu_id.split(':')[2], 'unit_menu': menu_id}
+    rows = cm_account_request('GET', '/rest/v1/chokomana_learning_catalog', params={
+        'source_app': 'eq.' + source, 'entry_type': 'eq.question',
+        'payload->menu_ids': 'cs.' + json.dumps([menu_id], separators=(',', ':')),
+        'select': 'entry_id,content_version,bank:payload->snapshot->>source_question_id,active:payload->is_active',
+        'order': 'published_at.desc,entry_id', 'limit': '1000'})
+    rows = [row for row in rows if row.get('active') is not False] if isinstance(rows, list) else []
+    if not rows:
+        return None
+    # いまアプリに入っている版の問題だけ（単元と同じ版がなければ、いちばん新しい版）。
+    current = version if any(row['content_version'] == version for row in rows) else rows[0]['content_version']
+    pool = sorted((row for row in rows if row['content_version'] == current), key=lambda row: row['entry_id'])
+    pool = [row for row in pool if row['entry_id'] not in recent] or pool
+    if source == 'geometry':
+        pool = [row for row in pool if row.get('bank')]
+    if not pool:
+        return None
+    pick = random.Random(profile + today.isoformat() + menu_id).choice(pool)
+    if source == 'kotoba':
+        return {'question_id': pick['entry_id']}
+    family = 'grade.' + menu_id.split('.', 2)[2] if menu_id.startswith('geometry.grade.') else pick['entry_id'].split('.')[1]
+    return {'family': family, 'bank_id': pick['bank']}
+
+
+def cm_review_add_questions(profile, day, source, wanted, build):
+    """その日の復習（復習-教科）に、1問の確かめを足す。wanted は {plan_kind, menu_id, for_menu, basis, due}、build(問題) はアプリ向けの形を作る。
+    親と学習の復習に同じ単元の問題があれば、足さずにその問題を確かめとして使う。返り値は (入った問題, 入らなかった問題)。
+    入った問題のうち、新しく足したものには added=True を付ける。"""
+    row = cm_account_request('POST', '/rpc/cm_parent_review_day_v1', {'p_profile': profile, 'p_app': source, 'p_day': day.isoformat()})
+    row = row if isinstance(row, dict) and row.get('id') else None
+    if row and row.get('done'):
+        return [], list(wanted)  # もう終えた復習には足せない。
+    items = [dict(item) for item in (row.get('items') or []) if isinstance(item, dict)] if row else []
+    placed, left, changed = [], [], False
+    for question in wanted:
+        same = next((item for item in items if (item.get('unit_menu') or item.get('menu_id')) == question['menu_id']), None)
+        if same is not None:
+            if not same.get('plan_kind'):
+                same.update({key: question[key] for key in ('plan_kind', 'for_menu', 'basis', 'due')})
+                changed = True
+            placed.append(question)
+            continue
+        fields = build(question) if len(items) < CM_REVIEW_MAX_QUESTIONS else None
+        if fields is None:
+            left.append(question)
+            continue
+        items.append(fields)
+        placed.append({**question, 'added': True})
+        changed = True
+    if changed:
+        if row:
+            cm_account_request('PATCH', '/rest/v1/cm_parent_reviews', {'items': items},
+                               {'id': 'eq.' + str(row['id']), 'profile_id': 'eq.' + profile}, 'return=minimal')
+        else:
+            cm_account_request('POST', '/rest/v1/cm_parent_reviews',
+                               {'profile_id': profile, 'source_app': source, 'study_date': day.isoformat(), 'items': items},
+                               {'on_conflict': 'profile_id,source_app,study_date'}, 'resolution=ignore-duplicates,return=minimal')
+        st.session_state.pop('cm_parent_review_items', None)
+    return placed, left
+
+
+def cm_plan_unit_item(menu, analysis, times_before):
+    """単元の回を、その日の課題の形にする（所要時間は、ほかの課題と同じ決め方）。"""
+    key = (menu['source_app'], menu['menu_id'], menu['content_version'])
+    estimate = analysis['durations'].get(key)
+    measured = bool(estimate and estimate['question_count'] == menu.get('question_count_default', menu.get('planned_question_count')))
+    duration = max(1, cm_min_unit_duration(menu['source_app'], estimate['ms'] if measured else menu['estimated_duration_ms']))
+    return {**menu, 'key': key, 'duration_ms': int(duration), 'duration_basis': 'measured' if measured else 'provisional',
+            'score': 200, 'accuracy': (analysis['stats'].get(key) or {}).get('accuracy'),
+            'times_before': times_before.get(key[:2], 0)}
+
+
+def cm_plan_add_spaced(profile, today, now, *, menus, selectable, analysis, events, items, reusable, counts, committed, target,
+                       enabled_sources, blocked, required, kuku_ready, times_before, day_start):
+    """やり直し・7日後の確かめを、その日の課題（items）と復習（復習-教科）に入れる。枠（target）に入らない分は回す。
+    返り値：{'questions': 復習に入れた1問の確かめ, 'carried': 入らずに次の学習日へ回した分}。"""
+    from collections import defaultdict
+    from uuid import uuid4
+
+    by_id = {(menu['source_app'], menu['menu_id']): menu for menu in menus}
+
+    def unit_ok(unit):
+        menu = by_id.get(unit)
+        return (menu is not None and unit[0] in enabled_sources and unit not in blocked
+                and (unit in selectable or unit in required) and 'parent_review' not in unit[1]
+                and cm_daily_menu_allowed(menu, kuku_ready) and 'reading_aloud' not in menu.get('mode_options', []))
+
+    log_ok = True
+    try:
+        log, prereq_rows = cm_parallel_reads(
+            lambda: cm_spaced_question_log(profile, today, events),
+            lambda: cm_account_request('GET', '/rest/v1/cm_unit_prerequisites',
+                                       params={'select': 'source_app,menu_id,prereq_menu_id', 'limit': '2000'}))
+    except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+        # 読めなかった日は、1問の確かめ（前提・7日後）を出さず、単元の回だけを決める。
+        cm_diag_record('operation', 'cm_spaced_question_log', status='error', error=exc)
+        log, prereq_rows, log_ok = [], [], False
+    plan = cm_spaced_plan(cm_unit_rounds(analysis), log, cm_unit_prereqs(menus, prereq_rows if isinstance(prereq_rows, list) else []),
+                          today, unit_ok=unit_ok, question_ok=lambda unit: log_ok and unit in by_id and cm_check_question_unit(unit))
+    note = lambda entry: {'basis': entry['basis'].isoformat(), 'due': entry['due'].isoformat(),
+                          'gap_days': (today - entry['basis']).days}
+    carry = lambda kind, unit, entry: {'kind': kind, 'source_app': unit[0], 'menu_id': unit[1],
+                                       'label': by_id[unit].get('label'), **note(entry)}
+    carried, wanted = [], defaultdict(list)
+    for entry in plan['units']:
+        unit = entry['unit']
+        menu = by_id[unit]
+        key = (unit[0], unit[1], menu['content_version'])
+        have = key if key in items else next((k for k in items if k[:2] == unit), None)
+        if have is None:
+            item = cm_plan_unit_item(menu, analysis, times_before)
+            once = unit[0] in CM_ONCE_A_DAY_SOURCES and any(k[0] == unit[0] for k in items)
+            if once or sum(committed.values()) + item['duration_ms'] > target * 1.05:
+                carried.append(carry(entry['kind'], unit, entry))
+                continue
+            existing = reusable.get(key)
+            items[key] = {**item, 'reason': CM_SPACED_REASONS[entry['kind']], 'repetitions': 1,
+                          'plan_item_id': existing['plan_item_id'] if existing else str(uuid4()),
+                          'assigned_at': existing['assigned_at'] if existing else now,
+                          'credit_from': (existing.get('credit_from') or existing['assigned_at']) if existing else day_start}
+            counts[key] = 1
+            committed[unit[0]] = committed.get(unit[0], 0) + item['duration_ms']
+            have = key
+        item = items[have]
+        info = {'kind': entry['kind'], **note(entry)}
+        if entry.get('from'):
+            info.update(from_menu=entry['from'][1], from_label=by_id[entry['from']].get('label'))
+        before = entry.get('prereq')
+        if before and not item.get('completed_count'):
+            # 前提を1問確かめる。残念だったときに入れ替える課題（1つ前の単元の回）も、ここで用意しておく。
+            old_back = ((reusable.get(key) or item).get('spaced') or {}).get('step_back') or {}
+            info['prereq_menu'] = before[1]
+            info['step_back'] = {**cm_plan_unit_item(by_id[before], analysis, times_before),
+                                 'reason': CM_SPACED_REASONS['stepback'], 'repetitions': 1,
+                                 'plan_item_id': old_back.get('plan_item_id') or str(uuid4())}
+            wanted[before[0]].append({'plan_kind': 'prereq', 'menu_id': before[1], 'for_menu': unit[1],
+                                      'label': by_id[before].get('label'), **note(entry)})
+        item['spaced'] = info
+    for entry in plan['questions']:
+        unit = entry['unit']
+        wanted[unit[0]].append({'plan_kind': entry['kind'], 'menu_id': unit[1], 'for_menu': entry['for_unit'][1],
+                                'label': by_id[unit].get('label'), **note(entry)})
+    recent = {event.get('question_id') for event in events
+              if event.get('event_type') == 'response_submitted' and event.get('question_id')}
+    questions = []
+    short = lambda q: {'kind': q['plan_kind'], **{k: q[k] for k in ('menu_id', 'for_menu', 'label', 'basis', 'due', 'gap_days')}}
+    for source, rows in wanted.items():
+        room = []
+        for question in rows:
+            # 前提の確かめは、やり直しの単元と組なので必ず入れる。ほかは、枠に入る分だけ。
+            if (question['plan_kind'] != 'prereq'
+                    and sum(committed.values()) + CM_PARENT_REVIEW_QUESTION_MS * (len(room) + 1) > target * 1.05):
+                carried.append({'source_app': source, **short(question)})
+            else:
+                room.append(question)
+        if not room:
+            continue
+
+        def build(question, source=source):
+            fields = cm_check_question_item(profile, today, source, question['menu_id'],
+                                            by_id[(source, question['menu_id'])]['content_version'], recent)
+            if fields is None:
+                return None
+            return {**fields, 'menu_id': question['menu_id'], 'plan_kind': question['plan_kind'], 'for_menu': question['for_menu'],
+                    'basis': question['basis'], 'due': question['due'], 'taught_at': question['basis'],
+                    'category_label': SUBJECT_NAMES[source] + '・' + str(question.get('label') or ''),
+                    'question_label': CM_SPACED_QUESTION_LABELS[question['plan_kind']]}
+
+        try:
+            placed, left = cm_review_add_questions(profile, today, source, room, build)
+        except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+            cm_diag_record('operation', 'cm_review_add_questions', status='error', error=exc)
+            placed, left = [], room
+        for question in placed:
+            questions.append({'source_app': source, **short(question)})
+            if question.get('added'):
+                committed[source] = committed.get(source, 0) + CM_PARENT_REVIEW_QUESTION_MS
+        carried.extend({'source_app': source, **short(question)} for question in left)
+    return {'questions': questions, 'carried': carried}
+
+
+def cm_plan_spaced_units(items):
+    """その日の課題のうち、やり直し・7日後の確かめとして出した単元（レポート用の記録）。"""
+    return [{'source_app': item['source_app'], 'menu_id': item['menu_id'], 'label': item.get('label'),
+             'plan_item_id': item.get('plan_item_id'),
+             **{key: value for key, value in item['spaced'].items() if key != 'step_back'}}
+            for item in items if isinstance(item.get('spaced'), dict)]
+
+
+def cm_plan_step_back(payload, profile, today, events):
+    """前提の確かめ（1問）の答えが出ていたら反映する。残念なら、元の単元を1つ前の単元の回に入れ替える（まだ終えていないときだけ）。"""
+    waits = lambda item: isinstance((item.get('spaced') or {}).get('step_back'), dict) and not item.get('completed_count')
+    if not any(waits(item) for item in payload.get('items', [])):
+        return payload
+    try:
+        log = cm_spaced_question_log(profile, today, events, days=0)
+    except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+        cm_diag_record('operation', 'cm_plan_step_back', status='error', error=exc)
+        return payload
+    answers = {(row['source_app'], row['for_menu']): row for row in log if row['kind'] == 'prereq' and row['answered']}
+    if not answers:
+        return payload
+    now = datetime.now(timezone.utc).isoformat()
+    listed = {(item['source_app'], item['menu_id']) for item in payload['items']}
+    items = []
+    for item in payload['items']:
+        answer = answers.get((item['source_app'], item['menu_id'])) if waits(item) else None
+        if answer is None:
+            items.append(item)
+            continue
+        info = {key: value for key, value in item['spaced'].items() if key != 'step_back'}
+        if answer['correct']:
+            items.append({**item, 'spaced': {**info, 'prereq_ok': True}})
+            continue
+        back = item['spaced']['step_back']
+        if (back['source_app'], back['menu_id']) in listed:
+            continue  # 1つ前の単元がもう今日のリストにある：元の単元だけ外す。
+        items.append({**back, 'assigned_at': now, 'credit_from': now,
+                      'spaced': {**info, 'kind': 'stepback', 'from_menu': item['menu_id'],
+                                 'from_label': item.get('label'), 'prereq_ok': False}})
+    return {**payload, 'items': items}
+
+
+def cm_plan_time_split(events, items, today, extra_from=None):
+    """今日の学習時間（ミリ秒）を、予定の学習・自主学習・中断に分ける。
+    ・予定の学習：課題の達成に数えた回と、復習（復習-教科・もういちど1もん）の回。
+    ・中断：最後までやらなかった回（いま解いている途中の回もここ。終えると上のどちらかに移る）。
+    ・自主学習：それ以外（予定にない単元・予定の回数をこえた回）。
+    extra_ms は、追加を希望した時刻（extra_from）よりあとの予定の学習。"""
+    from collections import defaultdict
+    lo = datetime.combine(today, datetime.min.time(), TOKYO)
+    hi = lo + timedelta(days=1)
+    starts, ended, spans = {}, {}, defaultdict(list)
+    for event in events:
+        aid = (event['source_app'], str(event['attempt_id']))
+        p = event.get('payload') or {}
+        when = cm_plan_date(event.get('occurred_at'))
+        if event['event_type'] == 'session_started':
+            if when and lo <= when < hi:
+                starts[aid] = (when, p)
+        elif event['event_type'] == 'session_ended':
+            if when and p.get('status') == 'completed':
+                ended.setdefault(aid, when)
+        elif event['event_type'] == 'time_interval_closed':
+            a, b, active = cm_plan_date(p.get('start_at')), cm_plan_date(p.get('end_at')), p.get('active_ms')
+            if (a and b and b > a and b > lo and a < hi and p.get('timing_quality') == 'complete'
+                    and isinstance(active, (int, float)) and abs((b - a).total_seconds() * 1000 - active) <= 2):
+                spans[aid].append((max(a, lo), min(b, hi)))
+    credited = {(item['source_app'], str(attempt)) for item in items for attempt in item.get('completed_attempts', [])}
+    listed = {str(item.get('plan_item_id')) for item in items}
+    groups = defaultdict(list)
+    for aid in set(starts) | set(spans):
+        assigned = str((starts[aid][1].get('plan_item_id') or '')) if aid in starts else ''
+        if aid in credited:
+            kind = 'planned'
+        elif aid not in ended:
+            kind = 'interrupted'
+        elif assigned and assigned not in listed:
+            kind = 'planned'  # 復習（復習-教科・もういちど1もん）は、課題とは別の番号で始まる。
+        else:
+            kind = 'self'
+        measured = spans.get(aid)
+        if not measured and aid in starts and aid in ended and ended[aid] > starts[aid][0]:
+            # 時間が計れなかった回は、始めてから終えるまでの時間（30分まで）で数える。
+            measured = [(starts[aid][0], min(ended[aid], starts[aid][0] + timedelta(minutes=30), hi))]
+        groups[kind].extend(measured or [])
+    total = lambda rows: round(sum((b - a).total_seconds() * 1000 for a, b in cm_plan_union(rows)))
+    extra = total([(max(a, extra_from), b) for a, b in groups['planned'] if b > extra_from]) if extra_from else 0
+    return {'planned_ms': total(groups['planned']), 'self_ms': total(groups['self']),
+            'interrupted_ms': total(groups['interrupted']), 'extra_ms': extra}
+
+
+def cm_plan_extra_left(payload):
+    """追加（合計10分まで）の残り（ミリ秒）。追加を希望していなければ 0。"""
+    extra = payload.get('extra')
+    if not isinstance(extra, dict):
+        return 0
+    return max(0, safe_int(extra.get('limit_ms'), CM_EXTRA_LIMIT_MS) - safe_int((payload.get('time') or {}).get('extra_ms')))
+
+
+def cm_plan_apply_time(payload, events, today):
+    """予定の学習の時間を数え、1日の目安に届いたら、残りの課題を次の学習日に回す（必須の単元は残す）。
+    追加を希望しているときは、残りの追加の時間に入る課題だけ開ける。"""
+    now = datetime.now(timezone.utc).isoformat()
+    extra = payload.get('extra') if isinstance(payload.get('extra'), dict) else None
+    try:
+        payload['time'] = cm_plan_time_split(events, payload['items'], today,
+                                             cm_plan_date(extra.get('requested_at')) if extra else None)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        # 時間を分けられなかったときは、前の記録のまま（達成状況の更新は止めない）。
+        cm_diag_record('operation', 'cm_plan_time_split', status='error', error=exc)
+        return payload
+    target = payload.get('target_ms') or 0
+    if not payload.get('time_reached_at') and target > 0 and payload['time']['planned_ms'] >= target:
+        payload['time_reached_at'] = now
+    reached = bool(payload.get('time_reached_at'))
+    left = cm_plan_extra_left(payload)
+    for item in payload['items']:
+        if (reached and not item.get('required') and item.get('completed_count', 0) < item['repetitions']
+                and item['duration_ms'] > left):
+            item['deferred'] = True
+        else:
+            item.pop('deferred', None)
+    excluded = set((payload.get('selection_context') or {}).get('excluded_sources', []))
+    if reached and not payload.get('completed_at') and cm_plan_all_done(payload['items'], excluded, reached=True):
+        payload['completed_at'] = now
+    if payload.get('spaced') is not None or any(item.get('spaced') for item in payload['items']):
+        payload['spaced'] = {**(payload.get('spaced') or {}), 'units': cm_plan_spaced_units(payload['items'])}
+    return payload
+
+
+def cm_plan_request_extra(profile, day):
+    """本人が「もう少しやる」を押した：追加（合計10分まで）を記録して、入る課題を開ける。"""
+    row = cm_saved_daily_plan(profile, day)
+    if not row or not row['payload'].get('time_reached_at') or isinstance(row['payload'].get('extra'), dict):
+        return
+    payload = {**row['payload'], 'extra': {'requested_at': datetime.now(timezone.utc).isoformat(), 'limit_ms': CM_EXTRA_LIMIT_MS}}
+    cm_refresh_saved_daily_plan(row, cm_daily_progress(payload, profile, day), profile, day)
 
 
 def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozenset(), refresh=False,
@@ -10739,7 +11286,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
     old_items = cm_reconcile_plan(previous_items, events, stamps, profile, today, created)
     # 一度「ぜんぶ完了」になった日は、修了の変更などで作り直しても課題を足さず、完了の状態を保つ。
     old_review = old.get('soroban_review') if review_enabled else None
-    day_complete = bool(old.get('completed_at')) or cm_plan_all_done(old_items, excluded_sources, old_review)
+    day_complete = (bool(old.get('completed_at')) or bool(old.get('time_reached_at'))
+                    or cm_plan_all_done(old_items, excluded_sources, old_review))
     counts = {}
     committed = {}
     items = {}
@@ -10810,6 +11358,31 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         if review_item['source_app'] in enabled_sources:
             committed[review_item['source_app']] = committed.get(review_item['source_app'], 0) + review_item['duration_ms']
     eligible_sources = {candidate['source_app'] for candidate in candidates}
+    # やり直し・7日後の確かめを先に入れる（重点・新しい学習は、残った時間に入る分だけ）。
+    spaced = {key: value for key, value in (old.get('spaced') or {}).items() if key in ('questions', 'carried')}
+    if not day_complete:
+        # 出せる単元：鍵のかかっていない単元。英語は、英語アプリの鍵（前の段階の金メダルなど）を通っている単元だけ。
+        english_menus = {('english', menu['menu_id']) for menu in selectable_menus if menu['source_app'] == 'english'}
+        spaced_open = ({(menu['source_app'], menu['menu_id']) for menu in selectable_menus if menu['source_app'] != 'english'}
+                       | {candidate['key'][:2] for candidate in cm_english_candidates(selectable_menus, analysis, today, english_menus)})
+        try:
+            added = cm_plan_add_spaced(
+                profile, today, now, menus=menus, selectable=spaced_open,
+                analysis=analysis, events=events, items=items, reusable=reusable, counts=counts, committed=committed, target=target,
+                enabled_sources=enabled_sources, blocked=graduated | paused | later, required=required, kuku_ready=kuku_ready,
+                times_before=times_before, day_start=day_start)
+        except (RuntimeError, ValueError, KeyError, TypeError, IndexError, ZeroDivisionError) as exc:
+            # ここで失敗しても、その日のリストは作る（やり直し・確かめは、次に作るときにもう一度決める）。
+            cm_diag_record('operation', 'cm_plan_add_spaced', status='error', error=exc)
+            added = {'questions': [], 'carried': spaced.get('carried', [])}
+        # その日のうちに作り直しても、すでに出した1問の確かめの記録は残す。
+        seen = {(row['source_app'], row['kind'], row['menu_id']) for row in added['questions']}
+        spaced = {'questions': added['questions'] + [row for row in spaced.get('questions', [])
+                                                     if (row.get('source_app'), row.get('kind'), row.get('menu_id')) not in seen],
+                  'carried': added['carried']}
+    # やり直し・7日後の確かめとして入れた単元は、1回だけ（ほかの選び方で回数を足さない）。
+    spaced_keys = {key for key, item in items.items() if item.get('spaced')}
+    candidates = [candidate for candidate in candidates if candidate['key'] not in spaced_keys]
     # 初めての単元は1日2つまで。もう入っている数（前からの課題・必須）を引いた残りだけ、優先度の高い順に候補に残す。
     first_room = max(0, CM_FIRST_TIME_MAX - sum(1 for item in items.values() if cm_plan_first_time(item)))
     first_keep = {candidate['key'] for candidate in sorted(
@@ -10855,12 +11428,14 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         fresh = min((c for c in candidates if c['key'] in first_keep),
                     key=lambda c: (not c.get('daily_mix'), not c.get('focused'), -c['score'], c['key']), default=None)
         if fresh:
-            if used_ms + fresh['duration_ms'] > selection_ms:
-                swap = min((c for c in selected if not c.get('focused') and not c.get('daily_mix')),
-                           key=lambda c: (c['score'], c['key']), default=None)
-                if swap:
-                    selected.remove(swap)
-            selected.append({**fresh, 'repetitions': 1})
+            fits = used_ms + fresh['duration_ms'] <= selection_ms
+            swap = None if fits else min((c for c in selected if not c.get('focused') and not c.get('daily_mix')),
+                                         key=lambda c: (c['score'], c['key']), default=None)
+            if swap:
+                selected.remove(swap)
+            # やり直し・7日後の確かめで枠が埋まっている日は、新しい単元を足さない（入れ替える相手もないとき）。
+            if fits or swap or not spaced_keys:
+                selected.append({**fresh, 'repetitions': 1})
     for candidate in selected:
         key = candidate['key']
         existing = items.get(key) or reusable.get(key)
@@ -10870,7 +11445,14 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
             'credit_from': (existing.get('credit_from') or existing['assigned_at']) if existing else day_start,
             'repetitions': repetitions}
 
-    ordered_items = sorted(items.values(), key=lambda item: (not item.get('required', False), not item.get('focused', False)))
+    # 並び順：必須 → やり直し（古い順） → 7日後の確かめ（期限の古い順） → 重点 → そのほか。作り直しても順番は変わらない。
+    def plan_order(item):
+        info = item.get('spaced') or {}
+        rank = CM_SPACED_RANK.get(info.get('kind'), 2)
+        return (not item.get('required', False), rank,
+                (str(info.get('due') or ''), item['menu_id']) if rank < 2 else ('', ''),
+                rank == 2 and not item.get('focused', False))
+    ordered_items = sorted(items.values(), key=plan_order)
     reconciled = cm_reconcile_plan(ordered_items, events, stamps, profile, today, created)
     for item in reconciled:
         key = (item['source_app'], item['menu_id'], item['content_version'])
@@ -10895,6 +11477,11 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         'progress_menus': [{k:m[k] for k in progress_fields if k in m} for m in menus]}
     if missing_required:
         payload['missing_required'] = sorted(missing_required)
+    if spaced or any(item.get('spaced') for item in reconciled):
+        payload['spaced'] = spaced
+    for carried_key in ('time_reached_at', 'extra'):
+        if old.get(carried_key):
+            payload[carried_key] = old[carried_key]
     if old.get('completed_at'):
         payload['completed_at'] = old['completed_at']
     elif cm_plan_all_done(reconciled, excluded_sources, old_review if 'soroban_review' in old else (review if review_enabled else None)):
@@ -10903,6 +11490,8 @@ def cm_load_daily_plan(age, balance, allowed_sources, *, excluded_sources=frozen
         payload['soroban_review'] = old['soroban_review']
     elif review_known:
         payload['soroban_review'] = review
+    # 予定の学習・自主学習・中断の時間を分けて記録し、目安に届いていたら残りを次の学習日に回す。
+    cm_plan_apply_time(payload, events, today)
     data={'profile_id':profile,'study_date':today.isoformat(),'payload':payload,'updated_at':now}
     if previous:
         saved=cm_account_request('PATCH','/rest/v1/chokomana_daily_plans',data,
@@ -10958,6 +11547,8 @@ def cm_plan_items_html(items, links=None, *, closed=False, bets=None, bet_links=
                 action=cm_plan_first_html(item,label,source,links[item['plan_item_id']])
         elif done:
             action=''
+        elif item.get('deferred'):
+            action='<span class="cm-plan-postponed"><ruby>次<rt>つぎ</rt></ruby>の<ruby>学習日<rt>がくしゅうび</rt></ruby>に<br><ruby>回<rt>まわ</rt></ruby>します</span>'
         elif closed:
             action='<span class="cm-plan-postponed"><ruby>今日<rt>きょう</rt></ruby>の<ruby>制限<rt>せいげん</rt></ruby>に<br><ruby>達<rt>たっ</rt></ruby>しました</span>'
         else:
@@ -10972,8 +11563,9 @@ def cm_plan_items_html(items, links=None, *, closed=False, bets=None, bet_links=
         if count and len(item.get('medals',[]))<count and 'challenge' in item.get('mode_options',[]):
             medals+='<span class="cm-plan-medal-pending">メダル反映待ち</span>'
         status=badge+('<div class="cm-plan-earned">'+medals+'</div>' if medals else '')
-        parts.append('<li id="'+cm_notice_anchor('plan',item['source_app'],item['plan_item_id'])+'" class="cm-plan-item cm-plan-source-'+html.escape(item['source_app'],quote=True)+(' cm-plan-done' if done else '')+'">'+
-            '<div class="cm-plan-heading"><span class="cm-plan-number">'+str(n)+'</span><span class="cm-plan-subject">'+subject+'</span>'+('<span class="cm-plan-subject cm-plan-required">必須</span>' if item.get('required') else '')+'</div>'+
+        parts.append('<li id="'+cm_notice_anchor('plan',item['source_app'],item['plan_item_id'])+'" class="cm-plan-item cm-plan-source-'+html.escape(item['source_app'],quote=True)+(' cm-plan-done' if done else ' cm-plan-deferred' if item.get('deferred') else '')+'">'+
+            '<div class="cm-plan-heading"><span class="cm-plan-number">'+str(n)+'</span><span class="cm-plan-subject">'+subject+'</span>'+('<span class="cm-plan-subject cm-plan-required">必須</span>' if item.get('required') else '')+
+            ('<span class="cm-plan-subject cm-plan-spaced">'+CM_SPACED_CHIPS[item['spaced']['kind']]+'</span>' if (item.get('spaced') or {}).get('kind') in CM_SPACED_CHIPS else '')+'</div>'+
             '<h3>'+label+nth+'</h3><div class="cm-plan-info"><span class="cm-plan-time">約'+cm_minutes(item['duration_ms']*max(0,total-count))+'分</span><span class="cm-plan-progress" aria-label="'+str(count)+'／'+str(total)+'回 完了">'+progress+'</span></div>'+
             ('<div class="cm-plan-status">'+status+'</div>' if status else '')+
             cm_support_html(support,item.get('plan_item_id'),item['source_app'],unread_only=True)+
@@ -11232,6 +11824,16 @@ def render_daily_plan(apps, return_event=None):
                                                                   refresh=bool(refresh or return_event))
                           if balance[CM_SOURCE_SUBJECT[item['source_app']]] > 0]
         visible_items = [*parent_reviews, *visible_items]
+        # 予定の学習が1日の目安の時間に届いた日：残りは次の学習日に回す（追加を希望したら、合計10分までに入る課題を開ける）。
+        reached = bool(p.get('time_reached_at'))
+        extra_left = cm_plan_extra_left(p)
+        if reached:
+            visible_items = [{**item, 'deferred': True} if (item.get('mode_options') == ['review'] and not item['done']
+                                                            and item['duration_ms'] > extra_left) else item
+                             for item in visible_items]
+        deferred_count = sum(1 for item in visible_items if item.get('deferred') and not item['done'])
+        # 目安に届いたあとは、残り（必須以外）をやらなくても達成（追加で開けた課題も、やらなくてよい）。
+        optional_count = sum(1 for item in visible_items if reached and not item['done'] and not item.get('required'))
         # 親と学習：予定がある日は、課題の最後に1項目として数える（達成は保護者がみまもりで付ける）。
         parent_day = cm_parent_study_day(profile, day, refresh=bool(refresh or return_event))
         parent_ms = cm_parent_study_ms(parent_day)
@@ -11240,22 +11842,57 @@ def render_daily_plan(apps, return_event=None):
         # 残り時間・学習済みは、自分でやる単元の分だけ（「親と学習」は件数には数えるが、時間には入れない）。
         planned_ms = (p['planned_ms'] + (CM_SOROBAN_REVIEW_MS if review_visible and not review['result'] else 0)
                       + sum(item['duration_ms'] for item in parent_reviews if not item['done']))
+        if reached:
+            planned_ms = sum(item['duration_ms'] * max(1, item['repetitions'] - safe_int(item.get('completed_count')))
+                             for item in visible_items if not item['done'] and not item.get('deferred'))
         total_count = len(visible_items) + int(parent_item)
         completed = sum(bool(item['done']) for item in visible_items) + int(parent_done)
-        pending_count = total_count - completed
+        pending_count = total_count - completed - optional_count
+        open_count = total_count - completed - deferred_count
         minutes_per_age=p.get('minutes_per_year',CM_DEFAULT_MINUTES_PER_AGE)
         summary=f'<p class="cm-plan-summary">{age}歳 × {cm_fmt_num(minutes_per_age)}分 · 目安{cm_fmt_num(age*minutes_per_age)}分 <span>学習済み {cm_minutes(p["spent_ms"])}分</span></p>'
         if total_count:
             progress = f'達成 {completed}／{total_count}件'
-            if pending_count:
-                progress += f' · 残り{pending_count}件' + (f'（約{cm_minutes(planned_ms)}分）' if planned_ms > 0 else '')
+            if open_count:
+                progress += f' · 残り{open_count}件' + (f'（約{cm_minutes(planned_ms)}分）' if planned_ms > 0 else '')
+            if deferred_count:
+                progress += f' · 次の学習日に回す {deferred_count}件'
             summary += f'<p class="cm-plan-subsummary">{progress}</p>'
+        split = p.get('time')
+        if isinstance(split, dict):
+            # 予定の学習だけを目安の時間とくらべる。自主学習・中断は別に数える。
+            summary += ('<p class="cm-plan-subsummary">予定の学習 ' + cm_minutes(safe_int(split.get('planned_ms'))) + '分'
+                        + ' · 自主学習 ' + cm_minutes(safe_int(split.get('self_ms'))) + '分'
+                        + ' · 中断 ' + cm_minutes(safe_int(split.get('interrupted_ms'))) + '分'
+                        + (' · うち追加 ' + cm_minutes(safe_int(split.get('extra_ms'))) + '分（10分まで）' if isinstance(p.get('extra'), dict) else '')
+                        + '</p>')
         st.markdown(summary,unsafe_allow_html=True)
+        if reached and optional_count:
+            st.markdown('<div role="status" style="margin:2px 0 10px;padding:10px 14px;border-radius:12px;background:#eef8f3;border:1px solid #9cc8b8;'
+                        'color:#1f5a4b;font-weight:700;line-height:2">'
+                        '<ruby>今日<rt>きょう</rt></ruby>の<ruby>目安<rt>めやす</rt></ruby>の<ruby>時間<rt>じかん</rt></ruby>に'
+                        '<ruby>届<rt>とど</rt></ruby>きました。ここまでで<ruby>達成<rt>たっせい</rt></ruby>です。'
+                        + ('<ruby>残<rt>のこ</rt></ruby>りは、<ruby>次<rt>つぎ</rt></ruby>の<ruby>学習日<rt>がくしゅうび</rt></ruby>に'
+                           '<ruby>回<rt>まわ</rt></ruby>します。' if deferred_count else '') + '</div>', unsafe_allow_html=True)
+            if not isinstance(p.get('extra'), dict):
+                # 追加は、本人が押したときだけ（合計10分まで）。
+                if cm_button('もう少し やる（あと10分まで）', key='cm_plan_extra', use_container_width=True):
+                    try:
+                        cm_plan_request_extra(profile, day)
+                    except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+                        cm_diag_record('operation', 'cm_plan_request_extra', status='error', error=exc)
+                        cm_error('追加を記録できませんでした。もう一度お試しください。')
+                    else:
+                        st.session_state.pop('cm_plan_snapshot', None)
+                        st.rerun()
+            else:
+                st.caption('追加の残り：' + cm_minutes(extra_left) + '分（合計10分まで）')
         missing_required = p.get('missing_required', [])
         if missing_required:
             st.warning(f'連携が確認できない必須単元が{len(missing_required)}件あります。単元がなくなっていないか確認してください。')
         if total_count and not pending_count:
-            st.success('きょうの課題を ぜんぶクリア！')
+            if not optional_count:
+                st.success('きょうの課題を ぜんぶクリア！')
             # 同期できずに前回の表示を使っているときは、メダルを渡さない。
             if not cached.get('sync_error'):
                 cm_check_plan_complete(profile, day)
@@ -11263,7 +11900,7 @@ def render_daily_plan(apps, return_event=None):
         if visible_items:
             closed=cm_daily_limit_reached(cm_daily_limit())
             try:
-                links={} if closed else cm_plan_launch_links(visible_items,apps)
+                links={} if closed else cm_plan_launch_links([item for item in visible_items if not item.get('deferred')],apps)
             except (RuntimeError,ValueError):
                 links={}
                 cm_error('単元の起動リンクを作れませんでした。もう一度更新してください。')
@@ -11276,7 +11913,7 @@ def render_daily_plan(apps, return_event=None):
             except (RuntimeError, ValueError) as exc:
                 cm_diag_record('operation', 'cm_medal_bet_links', status='error', error=exc)
                 bet_links = {}
-            st.markdown(CM_MEDAL_BET_CSS + cm_plan_items_html(visible_items, {
+            st.markdown(CM_MEDAL_BET_CSS + CM_PLAN_SPACED_CSS + cm_plan_items_html(visible_items, {
                 key: cm_with_speech_speed(link) for key, link in links.items()
             }, closed=closed, bets=bets, bet_links={
                 key: {stake: cm_with_speech_speed(link) for stake, link in by_stake.items()} for key, by_stake in bet_links.items()
@@ -11305,6 +11942,14 @@ def render_daily_plan(apps, return_event=None):
             st.write('教科の中では、初回の正答やメダルの傾向から、習得した分野は次の単元へ進み、'
                      'つまずいた分野は同じ単元の練習と復習を優先します。学習が同期されると、該当する課題の達成状況を更新します。')
             st.write('単元の復習間隔は正答が続くと1→3→7→14→30日へ延ばし、つまずくと翌日に戻します。')
+            st.write('正答率の低い回（6/8未満）があった単元は、次の学習日に「やり直し」として、新しい学習より先に出します。'
+                     '前提の単元を復習の中で先に1問確かめ、残念なら1つ前の単元にもどります。'
+                     'つまずいた日から7日後に、その単元をもう一度出します。6/8以上だった単元は、7日後に復習の中で1問だけ確かめます'
+                     '（残念でも1問では決めず、次の学習日に別の問題でもう一度確かめます）。'
+                     '1問の確かめができるのは、国語・算数・そろばんの一部の単元です。')
+            st.write('予定の学習が1日の目安の時間に届いたら、残りの課題は次の学習日に回して、その日は達成です（必須の単元は残ります）。'
+                     '自主学習（予定にない回）と中断（最後までやらなかった回）の時間は、予定の学習とは別に数えます。'
+                     '追加は「もう少し やる」を押したときだけ、合計10分までです。')
             st.write('「もういちど 1もん」は、ざっくり名人で間違えた問題を約3日後に出します。'
                      '自力で正解したら約1週間後に類題を出します。1日1問までです。')
             st.write(f'1日の目安は年齢×{cm_fmt_num(minutes_per_age)}分です（掛け目は管理アプリで変更できます）。休憩は学習時間に含めません。'
